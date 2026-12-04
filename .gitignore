@@ -6,3 +6,18 @@ __pycache__/
 *.pyc
 *Zone.Identifier
 /artifacts/
+
+# Local AI tool files: agent rules and tool settings for this checkout
+CLAUDE.md
+AGENTS.md
+GEMINI.md
+.cursorrules
+.claude/
+.agents/
+.agf/
+.ai/
+.codex/
+.gemini/
+.opencode/
+.cursor/
+/.github/copilot-instructions.md
