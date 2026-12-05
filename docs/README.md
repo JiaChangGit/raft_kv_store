@@ -41,6 +41,8 @@
 | [READ_INDEX.md](READ_INDEX.md) | S3 ReadIndex 讀取 |
 | [MEMBERSHIP.md](MEMBERSHIP.md) | S4 成員變更 |
 | [PERFORMANCE.md](PERFORMANCE.md) | S5 效能；S6 收尾在 §15 |
+| [CLUSTER_IDENTITY.md](CLUSTER_IDENTITY.md) | S17 叢集編號與資料目錄編號：偵測清空後回來的節點、第二次引導 |
+| [LONG_RUN_CHECKS.md](LONG_RUN_CHECKS.md) | S17 大量操作的線性一致性檢查與浸泡測試 |
 
 S10（最後一次複查）沒有新功能，找到與修正的事寫在 [開發歷程](DEVELOPMENT.md) 與教學 20、21。
 
@@ -50,6 +52,7 @@ S10（最後一次複查）沒有新功能，找到與修正的事寫在 [開發
 |---|---|
 | [INDEPENDENT_REVIEW_S1_S4.md](INDEPENDENT_REVIEW_S1_S4.md) | S1～S4 的獨立審查與處理結果 |
 | [INDEPENDENT_REVIEW_S5.md](INDEPENDENT_REVIEW_S5.md) | S5 的獨立審查 |
+| [INDEPENDENT_REVIEW_S1_S17.md](INDEPENDENT_REVIEW_S1_S17.md) | 另一家模型對 S1 儲存層與 S17 改動的審查 |
 | [TEST_RECORD_20261114.md](TEST_RECORD_20261114.md) | 2026-11-14 實際跑過的測試與沒做的事 |
 | [ENGINEERING_HARDENING.md](ENGINEERING_HARDENING.md) | V1 時期的工程強化 |
 

@@ -1,0 +1,13 @@
+
+== 1. The 12,000 random histories (tests/history/test_checker_scale.py::test_same_answers_as_the_exhaustive_search)
+   correct checker: agrees with the exhaustive search on every history
+   mistake checker: agrees with the exhaustive search on every history
+
+== 2. One history: two writes time out, their retries show the order
+   correct copy: {"exhaustive": "PASS", "checker": "PASS"}
+   mistake copy: {"exhaustive": "PASS", "checker": "FAIL"}
+
+== RESULT
+Both copies agree with the exhaustive search on all 12,000 random histories.
+On the five-operation history, the exhaustive search and the correct checker say PASS;
+the copy whose memo leaves out the sessions says FAIL.

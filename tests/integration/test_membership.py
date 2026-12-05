@@ -11,7 +11,8 @@ from tools.linearizability import check
 
 
 def test_grow_to_five_and_back_to_three_stays_linearizable(tmp_path):
-    # The checker explores at most 24 operations: three clients, seven each.
+    # Three clients, seven operations each. Until S17 the checker read at most
+    # 24 operations; it has no such bound now, but the run stays short.
     per_client = 7
     with Cluster(tmp_path, nodes=3, capacity=5) as c:
         for n in (4, 5):

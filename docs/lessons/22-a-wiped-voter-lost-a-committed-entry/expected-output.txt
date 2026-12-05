@@ -1,0 +1,10 @@
+
+== S17 check kept: replies from a replaced voter are ignored
+   all 1000 seeds passed (wipes: 1577, of them second clusters: 558)
+
+== S17 check removed: a replaced voter's vote and acknowledgement count
+   FAILED at seed 73: I4 Leader Completeness node=1 term=293 index=82 (wipes: 125, of them second clusters: 39)
+
+== RESULT
+With the check, 1,000 seeds pass although nodes are wiped. Without it, a node that
+forgot its vote helps elect a leader whose log lacks a committed entry (I4).

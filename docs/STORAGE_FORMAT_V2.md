@@ -53,7 +53,7 @@ Raft 的安全性依賴節點不會忘記自己投過的票與已確認的 log�
 |---|---|
 | `node.lock` | 檔案鎖，程式執行期間持有，避免兩個程式同時寫同一個目錄 |
 | `raft.wal` | WAL 本體：一個檔頭加上零到多筆 record |
-| `node.meta` | JSON：`cluster_id`、`node_id`、`format_version`（2）。**它存在代表初始化已完成** |
+| `node.meta` | JSON：`cluster_id`、`node_id`、`format_version`（2）；S17 起另有 `storage_id`（初始化時隨機產生）與 `cluster_uid`（引導時產生，或從第一個 leader 學到；之前是 `null`），見 [叢集身分](CLUSTER_IDENTITY.md) §4。**它存在代表初始化已完成** |
 | `torn/` | 回復時被截掉的殘尾副本（§5.3）。程式從不讀回，只供人查看 |
 | `*.tmp` | 建立檔案時的暫存檔，不被當成資料 |
 
@@ -129,6 +129,8 @@ S4（[成員變更規格](MEMBERSHIP.md) §11）正是這樣擴充：設定 entr
 
 `node.meta` 的檢查：大小不超過 4096 bytes、JSON 可解析且沒有多餘欄位、叢集與節點相符、
 `format_version` 為 2。若為 1，錯誤訊息會指出這是格式 1 的資料；本版不會讀寫它的 `raft.wal`。
+S17 起 `storage_id` 必須非零、`cluster_uid` 若有值也必須非零；S17 之前寫的 `node.meta` 沒有 `storage_id`，一律拒絕，不補寫。
+寫入 `cluster_uid` 時整個檔案以同樣的「暫存檔、`sync_all`、rename、同步目錄」重寫；中斷時留下的 `node.meta.tmp` 在下次開啟時刪除，舊的 `node.meta` 不變。
 
 接著讀檔頭：檔案不足 80 bytes → 拒絕；先驗 CRC，再比對各欄位（§4.1）。
 

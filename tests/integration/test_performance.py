@@ -7,8 +7,8 @@ from tools.linearizability import check
 
 
 def test_concurrent_writes_and_reads_stay_linearizable(tmp_path):
-    # The checker explores at most 24 operations: 16 concurrent writes, then
-    # 8 concurrent reads, all on two keys so that orders matter.
+    # 16 concurrent writes, then 8 concurrent reads, all on two keys so that
+    # orders matter. The size dates from the checker's old 24-operation bound (S17 removed it).
     with Cluster(tmp_path) as c:
         leader = c.wait_leader()
         with concurrent.futures.ThreadPoolExecutor(max_workers=16) as pool:

@@ -49,7 +49,7 @@
 
 | 名詞 | 白話 | 在這個專案 |
 |---|---|---|
-| 線性一致（linearizable） | 每個操作看起來像在「送出」與「收到回覆」之間的某一瞬間完成。讀取一定看得到在它開始前已完成的寫入 | `tools/linearizability.py` 檢查歷史紀錄 |
+| 線性一致（linearizable） | 每個操作看起來像在「送出」與「收到回覆」之間的某一瞬間完成。讀取一定看得到在它開始前已完成的寫入 | `tools/linearizability.py` 檢查歷史紀錄；S17 起可檢查上萬個操作 |
 | ReadIndex | 不寫 log 的讀取：leader 記下當下的 commit index（readIndex），再送一輪訊息確認自己仍被多數承認，等狀態機套用到 readIndex 才回答 | [ReadIndex 規格](READ_INDEX.md)；教學 20 |
 | lease read（租約讀取） | 靠時間假設跳過確認的讀取。這個專案不做，因為它依賴時鐘 | — |
 | client ID、sequence | 每個 client 有一個編號，每個請求有一個遞增的序號。重送時用同一組，系統就知道是同一個請求 | [client 契約](CLIENT_CONTRACT.md) |
@@ -69,6 +69,9 @@
 | joint consensus | 論文的另一種做法：一次改多台，中間有一段新舊設定同時生效。這個專案不做 | — |
 | bootstrap（引導） | 第一次啟動叢集時，讓一台以「只有自己」的設定開始，其他節點再逐一加入 | `--bootstrap` |
 | 追趕（catch-up） | 新節點加入前，先讓它追上 leader 的 log：固定 10 輪，第 10 輪少於 4 次心跳才算追上；整個過程超過 100 次心跳就放棄 | `CATCH_UP_*` 常數 |
+| 叢集編號（cluster UID） | 引導時隨機產生的 64 位元數字，整個叢集共用，放在每個訊息裡。帶著別的叢集編號的訊息一律丟棄；新節點從第一個聯絡它的 leader 學到。和固定字串 `cluster_id`（`raft-kv-v1`，表示程式與協定版本）是兩回事 | `node.meta` 的 `cluster_uid`；[叢集身分](CLUSTER_IDENTITY.md) |
+| 資料目錄編號（storage ID） | 一個資料目錄第一次初始化時隨機產生的 64 位元數字。清空資料再啟動，就是新的編號。成員設定記下每個投票成員加入時的編號 | `node.meta` 的 `storage_id`、`StorageIds` |
+| 過期成員（stale member） | 設定裡有它的編號，但它現在的資料目錄編號和設定記下的不同：加入後資料被清空過。它的票與確認都不算，它自己也不參選；移除再加入就恢復 | 狀態查詢的 `stale_members`；教學 22 |
 | 2015 年的修正 | 單步變更原本有一個反例，Ongaro 在 2015 年的 raft-dev 郵件補上規則：leader 要先在本任期 commit 一筆 entry，才能開始成員變更 | 教學 08；[論文筆記](reference/raft-notes.md) |
 | PreVote、learner、leader transfer | 其他常見的擴充：選舉前先試探、不投票的追趕節點、主動交出 leader。這個專案都不做 | — |
 
@@ -88,16 +91,16 @@
 |---|---|---|
 | 模擬器（simulator） | 用虛擬時間、模擬的網路與磁碟跑同一份 `raft-core`，隨機注入故障，每一步檢查不變量 | `crates/raft-sim` |
 | 種子（seed） | 決定所有隨機事件的數字。同一個種子會重跑出完全相同的過程，失敗就能重現 | 驗收跑 1,000 個種子 × 10,000 個事件 |
-| 不變量（invariant） | 任何時刻都必須成立的條件，例如「同一個 term 最多一個 leader」 | 模擬器的 I1～I8 |
+| 不變量（invariant） | 任何時刻都必須成立的條件，例如「同一個 term 最多一個 leader」 | 模擬器的 I1～I11 |
 | failpoint | 測試用的開關：讓 process 走到某個位置時自己結束，用來測「剛好在這裡當機」 | `RAFT_FAILPOINT` |
 | SIGKILL | 立刻終止 process，不給它清理的機會。用來模擬當機；它不等於斷電 | — |
 | proxy（代理） | 夾在兩個節點之間轉送訊息的小程式，可以丟棄、延遲、重複、調換訊息 | `tools/fault_proxy.py` |
-| mutation 測試 | 故意在程式裡植入一個錯誤（mutant），看測試會不會失敗。沒失敗，代表那段程式沒有測試把關 | `scripts/mutation_check.py`，82 個案例 |
+| mutation 測試 | 故意在程式裡植入一個錯誤（mutant），看測試會不會失敗。沒失敗，代表那段程式沒有測試把關 | `scripts/mutation_check.py`，90 個案例 |
 | 等價突變（equivalent mutant） | 植入的改動其實沒有改變行為，測試當然抓不到 | 教學 10 |
 | 驗收契約（acceptance contract） | 一份 JSON，列出每個階段必須通過的測試與報告規則 | `acceptance/final.json` |
 | receipt（收據） | 某個階段驗收通過後寫下的紀錄：命令、結果、來源指紋 | `artifacts/acceptance-final/` |
 | 來源指紋（source fingerprint） | 所有原始檔案內容的雜湊。改任何一個檔案，指紋就變，舊的 receipt 就不能替新的程式作證 | `scripts/verify_gate.py` |
-| 浸泡測試（soak test） | 長時間持續運作的測試，用來找只有跑久了才會出現的問題。這個專案沒有做 | — |
+| 浸泡測試（soak test） | 長時間持續運作的測試，用來找只有跑久了才會出現的問題。這裡讓真實的叢集在輪流注入的故障下持續讀寫，最後檢查整段歷史 | `tools/soak.py`；[規格](LONG_RUN_CHECKS.md) |
 
 ## 工具與環境
 

@@ -1,0 +1,14 @@
+
+== Draft 1: the configuration after the event, the disks as they are now
+   FAILED at seed 8: I11 commit without a majority of current storage node=5 index=108
+
+== Draft 2: the configuration before or after the event, the disks as they are now
+   FAILED at seed 93: I11 commit without a majority of current storage node=1 index=71
+
+== Shipped: before or after the event, and a wiped disk's last durable state
+   all 1000 seeds passed; commits checked by I11: 87809
+
+== RESULT
+Both drafts report I11 violations that the code did not commit: the first judged a
+commit by a configuration appended after it, the second ignored an acknowledgement
+sent before its disk was wiped. The shipped observer passes every seed.

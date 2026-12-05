@@ -497,6 +497,42 @@
         "docs/DEVELOPMENT.md"
       ],
       "notes": "No new feature and no test changed. .github/workflows/ci.yml runs on GitHub Actions the steps of scripts/clean_rebuild.py (format, clippy, Rust tests, the executables the Python tests start, the Python tests, the client demo); the test above fails if the two stop running the same commands. The simulation, benchmarks and mutation tests stay in the full acceptance."
+    },
+    "19": {
+      "title": "S17: long-run checks and cluster identity",
+      "rust_tests": [
+        "identities_are_required_and_must_match_the_voters",
+        "admission_follows_the_cluster_uid",
+        "acknowledgements_from_a_wiped_voter_do_not_commit",
+        "a_vote_from_a_wiped_voter_does_not_count",
+        "a_node_listed_with_another_storage_id_never_campaigns",
+        "a_catch_up_fails_when_the_new_node_changes_storage",
+        "removing_and_adding_a_wiped_voter_records_its_new_storage_id",
+        "a_snapshot_sent_to_a_new_node_carries_the_storage_ids",
+        "the_storage_id_is_kept_and_the_cluster_uid_is_set_once",
+        "an_identity_without_a_storage_id_is_refused",
+        "an_interrupted_cluster_uid_write_keeps_the_old_identity"
+      ],
+      "pytest_nodes": [
+        "tests/history/test_checker_scale.py::test_same_answers_as_the_exhaustive_search",
+        "tests/history/test_checker_scale.py::test_known_violations_fail",
+        "tests/history/test_checker_scale.py::test_the_memo_tells_apart_states_that_differ_only_in_sessions",
+        "tests/history/test_checker_scale.py::test_independent_writers_split_and_a_shared_writer_joins",
+        "tests/history/test_checker_scale.py::test_ten_thousand_operations_pass_and_one_corruption_fails",
+        "tests/integration/test_cluster_identity.py::test_a_wiped_member_counts_for_nothing_until_removed_and_added_again",
+        "tests/integration/test_cluster_identity.py::test_a_node_bootstrapped_on_its_own_cannot_be_added",
+        "tests/integration/test_soak.py::test_ninety_seconds_of_rotating_faults_stay_linearizable"
+      ],
+      "required_files": [
+        "docs/CLUSTER_IDENTITY.md",
+        "docs/LONG_RUN_CHECKS.md",
+        "docs/INDEPENDENT_REVIEW_S1_S17.md",
+        "tools/soak.py",
+        "tests/history/reference_checker.py",
+        "artifacts/reports/simulation.json",
+        "artifacts/reports/mutations.json"
+      ],
+      "notes": "S17 adds two things. (1) Long-run checks: the linearizability checker now splits a history into groups that cannot affect each other and searches each with Wing and Gong's algorithm plus Lowe's memo, so it reads histories of thousands of operations; the old exhaustive checker stays as a test oracle. tools/soak.py runs a real cluster under seven rotating faults; this phase runs its 90-second version, and the one-hour run is recorded in docs/LONG_RUN_CHECKS.md section 9. (2) Cluster identity (docs/CLUSTER_IDENTITY.md): storage IDs and cluster UIDs; replies from a voter whose storage ID differs from the one its configuration recorded never count, such a node never campaigns, and messages from another cluster are dropped. The simulator wipes nodes and bootstraps second clusters and checks invariant I11; the report must show that these faults happened. Eight s17_* mutation cases must be detected."
     }
   },
   "reports": {
@@ -989,6 +1025,54 @@
           "s12_snapshot_file_size_unchecked"
         ]
       }
+    ],
+    "19": [
+      {
+        "path": "artifacts/reports/simulation.json",
+        "required_nonempty": [
+          "command"
+        ],
+        "required_positive_integer": [
+          "seed_count",
+          "event_count",
+          "pass_count",
+          "wipes",
+          "rebootstraps",
+          "foreign_messages",
+          "stale_replies",
+          "commits_checked"
+        ],
+        "required_empty_array": [
+          "failures"
+        ],
+        "source_fingerprint_must_match": true
+      },
+      {
+        "path": "artifacts/reports/mutations.json",
+        "required_nonempty": [
+          "command",
+          "isolation"
+        ],
+        "required_positive_integer": [
+          "case_count",
+          "detected_count",
+          "control_count"
+        ],
+        "required_empty_array": [
+          "undetected"
+        ],
+        "source_fingerprint_must_match": true,
+        "required_detected_cases": [
+          "s17_replaced_voter_counted",
+          "s17_replaced_self_campaigns",
+          "s17_catch_up_storage_unpinned",
+          "s17_other_cluster_delivered",
+          "s17_envelope_identity_unchecked",
+          "s17_snapshot_storage_ids_unchecked",
+          "s17_identity_without_storage_id_accepted",
+          "s17_cluster_uid_changeable"
+        ]
+      }
     ]
   },
   "v1_mapping": {
@@ -1360,6 +1444,36 @@
       "phase": "14",
       "changed_in": "15 (S6, 2026-11-15)",
       "note": "Three cases added, each refused by one rule only: a new entry whose term is below the previous entry's, an entry whose command is invalid, and a term-0 first entry on an empty log (S5 review F3: removing any of those rules alone passed every test). The existing cases are unchanged."
+    },
+    "new_directory_layout_and_file_header": {
+      "phase": "10",
+      "changed_in": "19",
+      "note": "node.meta gained storage_id (random, non-zero) and cluster_uid (null until bootstrap or a leader sets it); the test checks both and the old fields unchanged"
+    },
+    "snapshot_file_layout_is_pinned": {
+      "phase": "11",
+      "changed_in": "19",
+      "note": "snapshot header version 2 is 128 bytes: the voters' storage IDs at offsets 60..116, reserved zeros, then the header CRC; every offset is pinned as before"
+    },
+    "the_wal_bytes_match_a_file_written_before_s5": {
+      "phase": "15",
+      "changed_in": "19",
+      "note": "the pre-S5 golden file is not regenerated; its one configuration record is rewritten the way S17 writes it (storage_ids added, that record's length and two checksums recomputed) and every other byte must still match"
+    },
+    "a_resealed_snapshot_header_with_bad_fields_is_refused": {
+      "phase": "16",
+      "changed_in": "19",
+      "note": "offsets follow the version 2 header; three cases added: a voter without a storage ID, a non-voter with one, reserved bytes in use"
+    },
+    "tests/integration/test_durability_runtime.py::test_sync_failure_cannot_send_granted_vote": {
+      "phase": "none (not in a phase)",
+      "changed_in": "19",
+      "note": "a node answers only after it knows its cluster UID, so the test records one in node.meta before the restart with the sync failure, and the hand-made vote request carries cluster_uid and storage_id"
+    },
+    "tests/integration/test_durability_runtime.py::test_real_peer_accepts_multiple_fragmented_frames": {
+      "phase": "none (not in a phase)",
+      "changed_in": "19",
+      "note": "the hand-made vote requests carry the sender's cluster_uid and storage_id, read from its status"
     }
   }
 }

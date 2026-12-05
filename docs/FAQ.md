@@ -92,9 +92,11 @@ GET 不改資料，讀兩次沒有副作用；而且 S3 起 GET 不進 log，也
 單步變更原本有一個反例：新 leader 不知道上一任留下的設定是否已 commit，就再寫一份新的，兩份設定的多數可能不重疊。
 2015 年補上的規則是先 commit 本任期的一筆 entry。這個專案還因為「太早判斷」踩過一次 bug。→ [教學 08](lessons/08-judged-before-the-term-commit/README.md)。
 
-**Q20. 為什麼不能把清空資料的節點用同一個編號加回去？**
+**Q20. 清空資料的節點用同一個編號回來，會怎樣？**
 清空的節點忘了自己投過的票和曾經確認過的 entry。它可能在同一個 term 再投一次票，或讓 leader 以為某筆 entry 還在多數上。
-這一版偵測不到這種操作錯誤，所以 README 要求換一個新的編號加入，再移除舊的。→ README 的快速開始。
+S16 以前偵測不到；S17 起每個資料目錄有自己的隨機編號，成員設定記下加入時的編號，編號不符的節點的票與確認都不算，
+leader 的狀態查詢把它列在 `stale_members`。操作者把它移除再加入，它就以新的編號重新成為成員。
+模擬器裡拿掉這個檢查，會找到新 leader 少了一筆已 commit 的 entry。→ [叢集身分](CLUSTER_IDENTITY.md)；[教學 22](lessons/22-a-wiped-voter-lost-a-committed-entry/README.md)。
 
 ## 測試與驗收
 
