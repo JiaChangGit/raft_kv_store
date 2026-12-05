@@ -36,7 +36,7 @@ def membership(kind,node):
     return {"version":1,"membership":{kind:node}}
 
 class Cluster:
-    def __init__(self,directory,proxy=True,snapshot_every=None,binary=None,nodes=3,capacity=None,legacy=False):
+    def __init__(self,directory,proxy=True,snapshot_every=None,binary=None,nodes=3,capacity=None,legacy=False,record_frames=True):
         self.directory=Path(directory)
         self.snapshot_every=snapshot_every
         # Another build of raft-node, e.g. an older tag for a before/after measurement.
@@ -56,7 +56,7 @@ class Cluster:
         self.peer={n:ports[n-1] for n in self.ids}
         self.client={n:ports[capacity+n-1] for n in self.ids}
         self.routes=[(a,b,ports[2*capacity+i],self.peer[b]) for i,(a,b) in enumerate(pairs)]
-        self.proxy=FaultProxy(self.routes,self.directory/"faults.jsonl") if proxy else None
+        self.proxy=FaultProxy(self.routes,self.directory/"faults.jsonl",frames=record_frames) if proxy else None
         self.processes={}
         self.files=[]
         self.history=[]

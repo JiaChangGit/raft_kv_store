@@ -87,7 +87,7 @@ class _Event:
     def __init__(self,op,call):
         self.op,self.call,self.prev,self.next,self.match=op,call,None,None,None
 
-def _search(operations,budget,cache_limit):
+def _search(operations,budget,cache_limit,reached=None):
     """WGL with Lowe's memo for one group: True, False, or None when the budget ran out.
 
     Operations are numbered by invocation time; an uncertain one has no return
@@ -152,6 +152,8 @@ def _search(operations,budget,cache_limit):
                     seen.add(key)
                     stack.append((entry,kv,sessions,low,ahead))
                     kv,sessions,low,ahead=next_kv,next_sessions,new_low,new_ahead
+                    if reached is not None and low>reached[0]:
+                        reached[0]=low
                     if h["status"] not in UNCERTAIN:
                         definite-=1
                     lift(entry)
@@ -180,11 +182,16 @@ def check(history,max_states=2000000,cache_limit=1000000):
     report={"operation_count":len(operations),"components":len(groups),"search_limit":max_states}
     # Smallest groups first: a failure there is cheap to find and to read.
     for group in sorted(groups,key=len):
-        outcome=_search(group,budget,cache_limit)
+        reached=[0]
+        outcome=_search(group,budget,cache_limit,reached)
         if outcome is False:
             keys=sorted({next(iter(h["operation"].values()))["key"] for h in group})
             status="FAIL"
-            report["failed_component"]={"keys":keys,"operation_count":len(group)}
+            # The first operation (by invocation time) that no order could place:
+            # where to start reading the history.
+            stuck=group[min(reached[0],len(group)-1)]
+            report["failed_component"]={"keys":keys,"operation_count":len(group),
+                "first_unplaced":{k:stuck.get(k) for k in ("client_id","sequence","operation","status","result","invocation_time","response_time")}}
             break
         if outcome is None:
             status="INCONCLUSIVE"

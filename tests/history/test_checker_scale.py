@@ -100,7 +100,9 @@ def test_known_violations_fail():
     old_applied = entry(1, 1, "Put", "x", "A", 4, 5, "OK", "B")
     assert check([put, newer, old_applied])["status"] == "FAIL"
     failed = check([put, stale_read, entry(3, 1, "Put", "y", "C", 0, 1, "OK", None)])
-    assert failed["failed_component"] == {"keys": ["x"], "operation_count": 2}, failed
+    component = failed["failed_component"]
+    assert (component["keys"], component["operation_count"]) == (["x"], 2), failed
+    assert component["first_unplaced"]["operation"] == {"Get": {"key": "x"}}, failed
 
 
 def test_the_memo_tells_apart_states_that_differ_only_in_sessions():

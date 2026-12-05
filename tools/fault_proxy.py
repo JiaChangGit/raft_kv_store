@@ -10,9 +10,12 @@ from pathlib import Path
 MAX_FRAME = 1024 * 1024
 
 class FaultProxy:
-    def __init__(self, endpoints, trace=None):
+    def __init__(self, endpoints, trace=None, frames=True):
         # (from,to,listen_port,destination_port), all local test routes.
         self.endpoints = endpoints
+        # A long run (tools/soak.py) records rule changes only: a line per frame
+        # would keep millions of events in memory.
+        self.frames = frames
         self.rules = {}
         self.events = []
         self.trace = Path(trace) if trace else None
@@ -97,7 +100,8 @@ class FaultProxy:
                 pending = asyncio.create_task(self.frame(reader))
                 source,target = obj.get("from",default_source),obj.get("to",default_target)
                 mode,delay = self.rules.get((source,target),("allow",0))
-                self.record(kind="frame",source=source,target=target,mode=mode,rpc_id=obj.get("rpc_id"))
+                if self.frames:
+                    self.record(kind="frame",source=source,target=target,mode=mode,rpc_id=obj.get("rpc_id"))
                 if mode == "drop":
                     continue
                 if mode == "delay":
