@@ -342,6 +342,8 @@ struct Actor {
     /// Batches proposed and the writes in them (docs/PERFORMANCE.md §6.4).
     batches: u64,
     batched_writes: u64,
+    /// Messages dropped for carrying another cluster UID (docs/CLUSTER_IDENTITY.md §6).
+    foreign_cluster_messages: u64,
 }
 impl Actor {
     fn trace(&self, kind: &str, details: Value) {
@@ -376,7 +378,7 @@ impl Actor {
         } else {
             kv
         };
-        json!({"kv_omitted":kv.is_null(),"kv_bytes":kv_bytes,
+        let mut status = json!({"kv_omitted":kv.is_null(),"kv_bytes":kv_bytes,
             "persists":self.wal.persists,"wal_entries_copied":self.wal.entries_copied,
             "core_entries_copied":self.core.entries_copied,"append_rpcs":self.core.append_rpcs,
             "append_entries_sent":self.core.append_entries_sent,
@@ -395,9 +397,17 @@ impl Actor {
             "voters":self.core.configuration().map(|(_, voters)| voters.to_vec()),
             "config_index":self.core.configuration().map(|(index, _)| index),
             "config_committed":self.core.configuration().is_some_and(|(index, _)| index <= self.core.commit_index),
-            "member":self.core.configuration().is_some_and(|(_, voters)| voters.contains(self.core.id)),
+            "member":self.core.is_member(),
             "catching_up":self.core.catching_up(),"leader_contact":self.core.leader_contact(),
-            "debug_only":true})
+            "debug_only":true});
+        // docs/CLUSTER_IDENTITY.md §6 (a second object: one json! would hit the macro recursion limit).
+        let identity = json!({"cluster_uid":self.wal.cluster_uid(),"storage_id":self.core.storage_id,
+            "foreign_cluster_messages":self.foreign_cluster_messages,
+            "stale_members":self.core.stale_members().to_vec(),"stale_replies":self.core.stale_replies});
+        if let (Value::Object(all), Value::Object(more)) = (&mut status, identity) {
+            all.extend(more);
+        }
+        status
     }
     fn reject_pending(&mut self, status: &str) {
         for waiters in std::mem::take(&mut self.pending).into_values() {
@@ -870,6 +880,23 @@ impl Actor {
                         let _ = reply.try_send(self.status());
                     }
                     Input::Peer(envelope, reply) => {
+                        // docs/CLUSTER_IDENTITY.md §5: only this cluster's
+                        // messages reach the core; a new node learns the UID
+                        // from its first leader and stores it first.
+                        match admit(self.wal.cluster_uid(), &envelope) {
+                            Admission::Deliver => {}
+                            Admission::Adopt(uid) => {
+                                self.wal.set_cluster_uid(uid)?;
+                                self.core.set_cluster_uid(uid);
+                                self.trace("cluster_adopted", json!({"cluster_uid":uid}));
+                            }
+                            Admission::Drop => {
+                                if self.wal.cluster_uid().is_some() {
+                                    self.foreign_cluster_messages += 1;
+                                }
+                                continue;
+                            }
+                        }
                         if let Some(reply) = reply {
                             if self.incoming.len() >= QUEUE {
                                 continue;
@@ -1036,19 +1063,32 @@ fn main() -> io::Result<()> {
     let peer = TcpListener::bind(own.peer_addr)?;
     let client = TcpListener::bind(own.client_addr)?;
     let mut wal = Wal::open(data_dir, id)?;
+    let storage_id = wal.storage_id();
     // docs/MEMBERSHIP.md §6: only a never-used directory is bootstrapped, so the
     // flag is harmless on restarts. The entry is durable before we serve.
+    // S17 (docs/CLUSTER_IDENTITY.md §4): a directory that learned a cluster UID
+    // from a leader is not new, even if a crash left its log empty.
     let bootstrap = if !bootstrap {
         "not_requested"
-    } else if *wal.state() == DurableState::default() && wal.snapshot().is_none() {
-        wal.save(&bootstrap_state(id))?;
+    } else if *wal.state() == DurableState::default()
+        && wal.snapshot().is_none()
+        && wal.cluster_uid().is_none()
+    {
+        wal.save(&bootstrap_state(id, storage_id))?;
         "bootstrapped"
     } else {
         "ignored_existing_data"
     };
+    // A new cluster gets its UID right after the bootstrap entry is durable. If
+    // a crash came in between, the log is still exactly that entry, which only
+    // this node's own bootstrap writes, so the UID is created now.
+    if wal.cluster_uid().is_none() && *wal.state() == bootstrap_state(id, storage_id) {
+        wal.set_cluster_uid(raft_storage::fresh_id()?)?;
+    }
     println!(
         "{}",
-        json!({"kind":"bootstrap","node_id":id,"outcome":bootstrap})
+        json!({"kind":"bootstrap","node_id":id,"outcome":bootstrap,
+            "storage_id":storage_id,"cluster_uid":wal.cluster_uid()})
     );
     wal.inject_sync_failure(std::env::var("RAFT_SYNC_FAILURE").ok().as_deref() == Some("1"));
     // Entries up to the snapshot are committed; everything after it is relearned.
@@ -1057,8 +1097,11 @@ fn main() -> io::Result<()> {
             .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?,
         None => StateMachine::default(),
     };
-    let core = Core::restore(id, wal.state().clone(), wal.snapshot().cloned())
+    let mut core = Core::restore(id, storage_id, wal.state().clone(), wal.snapshot().cloned())
         .map_err(io::Error::other)?;
+    if let Some(uid) = wal.cluster_uid() {
+        core.set_cluster_uid(uid);
+    }
     let (tx, rx) = mpsc::sync_channel(QUEUE);
     let known = config.nodes.iter().map(|node| node.id).collect();
     peer_listener(peer, tx.clone(), id, known);
@@ -1097,6 +1140,7 @@ fn main() -> io::Result<()> {
         next_change: 0,
         batches: 0,
         batched_writes: 0,
+        foreign_cluster_messages: 0,
     }
     .run()
 }
@@ -1122,6 +1166,7 @@ mod tests {
         // nothing and the pool would never be exercised (lesson 07 again).
         let mut core = Core::new(
             1,
+            wal.storage_id(),
             DurableState::new(
                 1,
                 Some(1),
@@ -1130,6 +1175,7 @@ mod tests {
                     term: 1,
                     command: Command::Config {
                         voters: vec![1, 2, 3],
+                        storage_ids: vec![wal.storage_id(), 102, 103],
                     },
                 }],
             ),
@@ -1170,6 +1216,7 @@ mod tests {
             next_change: 0,
             batches: 0,
             batched_writes: 0,
+            foreign_cluster_messages: 0,
         };
         let (client_tx, _client_rx) = mpsc::sync_channel(1);
         // A write, so that the leader must replicate into the saturated pool.
@@ -1250,8 +1297,10 @@ mod tests {
                 },
             }),
         };
+        let wal = Wal::open(&dir, 1).unwrap();
         let mut core = Core::new(
             1,
+            wal.storage_id(),
             DurableState::new(
                 1,
                 Some(1),
@@ -1260,6 +1309,7 @@ mod tests {
                     term: 1,
                     command: Command::Config {
                         voters: vec![1, 2, 3],
+                        storage_ids: vec![wal.storage_id(), 102, 103],
                     },
                 }],
             ),
@@ -1273,7 +1323,7 @@ mod tests {
         let (tx, rx) = mpsc::sync_channel(QUEUE);
         let mut actor = Actor {
             core,
-            wal: Wal::open(&dir, 1).unwrap(),
+            wal,
             kv,
             config,
             tx,
@@ -1300,6 +1350,7 @@ mod tests {
             next_change: 0,
             batches: 0,
             batched_writes: 0,
+            foreign_cluster_messages: 0,
         };
         // What the actor does between events: apply what is committed, then
         // look whether a snapshot is due.
@@ -1456,12 +1507,12 @@ mod tests {
                     .as_nanos()
             ));
         let mut wal = Wal::open(&dir, 1).unwrap();
-        let state = bootstrap_state(1);
+        let state = bootstrap_state(1, wal.storage_id());
         wal.save(&state).unwrap();
         let config: Config = toml::from_str(include_str!("../../../config/cluster.toml")).unwrap();
         let (tx, rx) = mpsc::sync_channel(QUEUE);
         let mut actor = Actor {
-            core: Core::new(1, state).unwrap(),
+            core: Core::new(1, wal.storage_id(), state).unwrap(),
             wal,
             kv: StateMachine::default(),
             config,
@@ -1489,6 +1540,7 @@ mod tests {
             next_change: 0,
             batches: 0,
             batched_writes: 0,
+            foreign_cluster_messages: 0,
         };
         // A single-voter cluster: node 1 elects itself and commits its no-op.
         actor

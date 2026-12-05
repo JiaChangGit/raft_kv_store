@@ -52,6 +52,69 @@ pub type NodeId = u8;
 pub type Term = u64;
 pub type LogIndex = u64;
 
+/// The storage ID each voter of a configuration had when it was added
+/// (docs/CLUSTER_IDENTITY.md §4), indexed by node ID; zero for non-voters.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct StorageIds(pub [u64; MAX_NODE as usize + 1]);
+impl StorageIds {
+    /// From IDs listed in the same order as `voters.ids()`; every one non-zero.
+    pub fn for_voters(voters: Voters, ids: &[u64]) -> Option<Self> {
+        if ids.len() != voters.len() || ids.contains(&0) {
+            return None;
+        }
+        let mut out = [0; MAX_NODE as usize + 1];
+        for (node, id) in voters.ids().zip(ids) {
+            out[node as usize] = *id;
+        }
+        Some(Self(out))
+    }
+    /// The recorded ID of `node`; zero when it is not a voter.
+    pub fn of(&self, node: NodeId) -> u64 {
+        self.0.get(node as usize).copied().unwrap_or(0)
+    }
+    /// The IDs of `voters`, in the order of `voters.ids()`.
+    pub fn list(&self, voters: Voters) -> Vec<u64> {
+        voters.ids().map(|node| self.of(node)).collect()
+    }
+    /// Exactly the voters have a non-zero ID.
+    pub fn match_voters(&self, voters: Voters) -> bool {
+        (0..=MAX_NODE).all(|node| (self.of(node) != 0) == voters.contains(node))
+    }
+    pub fn with(mut self, node: NodeId, id: u64) -> Self {
+        if valid_node(node) {
+            self.0[node as usize] = id;
+        }
+        self
+    }
+    pub fn without(self, node: NodeId) -> Self {
+        self.with(node, 0)
+    }
+}
+
+/// What a node does with a message, given its own cluster UID
+/// (docs/CLUSTER_IDENTITY.md §5). The node program and the simulator both use it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Admission {
+    Deliver,
+    /// Record this cluster UID durably first, then deliver.
+    Adopt(u64),
+    Drop,
+}
+pub fn admit(own: Option<u64>, envelope: &Envelope) -> Admission {
+    match own {
+        Some(own) if own == envelope.cluster_uid => Admission::Deliver,
+        Some(_) => Admission::Drop,
+        None if matches!(
+            envelope.body,
+            Rpc::AppendEntries { .. } | Rpc::InstallSnapshot { .. }
+        ) =>
+        {
+            Admission::Adopt(envelope.cluster_uid)
+        }
+        None => Admission::Drop,
+    }
+}
+
 pub fn valid_node(id: NodeId) -> bool {
     (1..=MAX_NODE).contains(&id)
 }
@@ -179,10 +242,12 @@ impl ClientWireRequest {
 pub enum Command {
     NoOp,
     Client(ClientRequest),
-    /// A cluster configuration (docs/MEMBERSHIP.md §5): the voters, ascending.
-    /// It takes effect as soon as it is in a log; the state machine ignores it.
+    /// A cluster configuration (docs/MEMBERSHIP.md §5): the voters, ascending,
+    /// and each one's storage ID (docs/CLUSTER_IDENTITY.md §4). It takes effect
+    /// as soon as it is in a log; the state machine ignores it.
     Config {
         voters: Vec<NodeId>,
+        storage_ids: Vec<u64>,
     },
 }
 impl Command {
@@ -191,13 +256,30 @@ impl Command {
         match self {
             Self::NoOp => true,
             Self::Client(request) => request.operation.valid(),
-            Self::Config { voters } => Voters::from_ids(voters).is_some(),
+            Self::Config { .. } => self.members().is_some(),
         }
     }
     pub fn config(&self) -> Option<Voters> {
+        self.members().map(|(voters, _)| voters)
+    }
+    /// A configuration with its storage IDs; `None` for other commands or an invalid one.
+    pub fn members(&self) -> Option<(Voters, StorageIds)> {
         match self {
-            Self::Config { voters } => Voters::from_ids(voters),
+            Self::Config {
+                voters,
+                storage_ids,
+            } => {
+                let voters = Voters::from_ids(voters)?;
+                Some((voters, StorageIds::for_voters(voters, storage_ids)?))
+            }
             _ => None,
+        }
+    }
+    /// A configuration entry's command.
+    pub fn configuration(voters: Voters, storage_ids: StorageIds) -> Self {
+        Self::Config {
+            voters: voters.to_vec(),
+            storage_ids: storage_ids.list(voters),
         }
     }
 }
@@ -365,9 +447,14 @@ impl DurableState {
     }
     /// The latest configuration entry held at or before `index`.
     pub fn config_at(&self, index: LogIndex) -> Option<(LogIndex, Voters)> {
+        self.members_at(index).map(|(at, voters, _)| (at, voters))
+    }
+    /// Like [`Self::config_at`], with the storage IDs the entry recorded.
+    pub fn members_at(&self, index: LogIndex) -> Option<(LogIndex, Voters, StorageIds)> {
         let count = self.configs.partition_point(|config| *config <= index);
         let at = *self.configs.get(count.checked_sub(1)?)?;
-        Some((at, self.entry(at)?.command.config()?))
+        let (voters, storage_ids) = self.entry(at)?.command.members()?;
+        Some((at, voters, storage_ids))
     }
     pub fn valid(&self) -> bool {
         self.voted_for.is_none_or(valid_node)
@@ -430,14 +517,17 @@ pub fn crc32c(bytes: &[u8]) -> u32 {
 pub struct Snapshot {
     pub base: LogBase,
     pub voters: u32,
+    pub storage_ids: StorageIds,
     pub data: std::sync::Arc<[u8]>,
 }
 impl Snapshot {
-    /// `voters` is the configuration at `base` (docs/MEMBERSHIP.md §5).
-    pub fn new(base: LogBase, voters: Voters, data: Vec<u8>) -> Self {
+    /// `voters` and `storage_ids` are the configuration at `base`
+    /// (docs/MEMBERSHIP.md §5, docs/CLUSTER_IDENTITY.md §4).
+    pub fn new(base: LogBase, voters: Voters, storage_ids: StorageIds, data: Vec<u8>) -> Self {
         Self {
             base,
             voters: voters.bits(),
+            storage_ids,
             data: data.into(),
         }
     }
@@ -448,7 +538,8 @@ impl Snapshot {
         self.base.index > 0
             && self.base.index <= MAX_LOG_INDEX
             && self.base.term > 0
-            && Voters::from_bits(self.voters).is_some()
+            && Voters::from_bits(self.voters)
+                .is_some_and(|voters| self.storage_ids.match_voters(voters))
             && !self.data.is_empty()
             && self.data.len() <= MAX_SNAPSHOT
     }
@@ -506,6 +597,8 @@ pub enum Rpc {
         last_included_index: LogIndex,
         last_included_term: Term,
         voters: u32,
+        /// The voters' storage IDs, in ascending node order.
+        storage_ids: Vec<u64>,
         total_len: u64,
         total_crc: u32,
         offset: u64,
@@ -540,6 +633,9 @@ impl Rpc {
 pub struct Envelope {
     pub version: u8,
     pub cluster_id: String,
+    /// The sender's cluster and data directory (docs/CLUSTER_IDENTITY.md §4).
+    pub cluster_uid: u64,
+    pub storage_id: u64,
     pub from: NodeId,
     pub to: NodeId,
     pub rpc_id: u64,
@@ -549,6 +645,8 @@ impl Envelope {
     pub fn valid_for(&self, id: NodeId) -> bool {
         self.version == 1
             && self.cluster_id == CLUSTER
+            && self.cluster_uid != 0
+            && self.storage_id != 0
             && valid_node(self.from)
             && self.from != id
             && self.to == id
@@ -581,6 +679,7 @@ impl Envelope {
                     last_included_index,
                     last_included_term,
                     voters,
+                    storage_ids,
                     total_len,
                     offset,
                     data,
@@ -592,7 +691,9 @@ impl Envelope {
                         && (1..=MAX_LOG_INDEX).contains(last_included_index)
                         && *last_included_term > 0
                         && last_included_term <= term
-                        && Voters::from_bits(*voters).is_some()
+                        && Voters::from_bits(*voters)
+                            .and_then(|voters| StorageIds::for_voters(voters, storage_ids))
+                            .is_some()
                         && (1..=MAX_SNAPSHOT as u64).contains(total_len)
                         && data.len() <= 2 * MAX_CHUNK
                         && from_hex(data).is_some()
@@ -720,6 +821,8 @@ mod tests {
         let chunk = |offset: u64, data: &str, done: bool, total_len: u64| Envelope {
             version: 1,
             cluster_id: CLUSTER.into(),
+            cluster_uid: 7,
+            storage_id: 101,
             from: 1,
             to: 2,
             rpc_id: 1,
@@ -729,6 +832,7 @@ mod tests {
                 last_included_index: 5,
                 last_included_term: 2,
                 voters: 0b1110,
+                storage_ids: vec![101, 102, 103],
                 total_len,
                 total_crc: 0,
                 offset,
@@ -796,6 +900,7 @@ mod tests {
             term,
             command: Command::Config {
                 voters: voters.to_vec(),
+                storage_ids: voters.iter().map(|id| 100 + u64::from(*id)).collect(),
             },
         }
     }
@@ -815,6 +920,7 @@ mod tests {
             assert_eq!(Voters::from_ids(ids), None, "{what}");
             let command = Command::Config {
                 voters: ids.to_vec(),
+                storage_ids: vec![9; ids.len()],
             };
             assert!(!command.valid(), "{what}");
         }
@@ -831,9 +937,17 @@ mod tests {
         assert_eq!(three.without(2).to_vec(), vec![1, 3]);
         assert_eq!(three.with(8), three, "invalid IDs are never added");
         assert!(three.contains(3) && !three.contains(4) && !three.contains(0));
-        let bad = serde_json::from_str::<Command>(r#"{"Config":{"voters":[1],"extra":1}}"#);
+        let bad = serde_json::from_str::<Command>(
+            r#"{"Config":{"voters":[1],"storage_ids":[5],"extra":1}}"#,
+        );
         assert!(bad.is_err(), "unknown fields are refused");
-        let good: Command = serde_json::from_str(r#"{"Config":{"voters":[1,2]}}"#).unwrap();
+        let old = serde_json::from_str::<Command>(r#"{"Config":{"voters":[1,2]}}"#);
+        assert!(
+            old.is_err(),
+            "a configuration without storage IDs is refused"
+        );
+        let good: Command =
+            serde_json::from_str(r#"{"Config":{"voters":[1,2],"storage_ids":[5,6]}}"#).unwrap();
         assert_eq!(good.config(), Voters::from_ids(&[1, 2]));
     }
 
@@ -970,6 +1084,8 @@ mod untrusted_index_tests {
         Envelope {
             version: 1,
             cluster_id: CLUSTER.into(),
+            cluster_uid: 7,
+            storage_id: 101,
             from: 1,
             to: 2,
             rpc_id: 1,
@@ -1005,6 +1121,7 @@ mod untrusted_index_tests {
                 last_included_index: index,
                 last_included_term: 1,
                 voters: 0b1110,
+                storage_ids: vec![101, 102, 103],
                 total_len: 1,
                 total_crc: crc32c(b"x"),
                 offset: 0,
@@ -1022,7 +1139,8 @@ mod untrusted_index_tests {
         let voters = Voters::from_ids(&[1, 2, 3]).unwrap();
         for index in [MAX_LOG_INDEX + 1, u64::MAX] {
             let base = LogBase { index, term: 1 };
-            assert!(!Snapshot::new(base, voters, b"x".to_vec()).valid());
+            let ids = StorageIds::for_voters(voters, &[101, 102, 103]).unwrap();
+            assert!(!Snapshot::new(base, voters, ids, b"x".to_vec()).valid());
             // Checked before `last_index()` adds the entry count to the base.
             assert!(!DurableState::with_base(1, None, base, vec![]).valid());
         }
@@ -1059,6 +1177,8 @@ mod untrusted_index_tests {
                 last_included_index: 5,
                 last_included_term: 1,
                 voters,
+                // One ID per bit, so only the voter bits themselves are wrong.
+                storage_ids: vec![101; voters.count_ones() as usize],
                 total_len: 1,
                 total_crc: crc32c(b"x"),
                 offset: 0,
@@ -1085,5 +1205,106 @@ mod untrusted_index_tests {
             !append(3, 3, vec![noop(4, 2)]).valid_for(2),
             "an entry older than the one before it"
         );
+    }
+
+    /// docs/CLUSTER_IDENTITY.md §4: every message names its cluster and data
+    /// directory, and a configuration names each voter's storage ID.
+    #[test]
+    fn identities_are_required_and_must_match_the_voters() {
+        let mut message = append(0, 0, vec![]);
+        assert!(message.valid_for(2));
+        message.cluster_uid = 0;
+        assert!(!message.valid_for(2), "no cluster UID");
+        message.cluster_uid = 7;
+        message.storage_id = 0;
+        assert!(!message.valid_for(2), "no storage ID");
+
+        let voters = Voters::from_ids(&[1, 2, 3]).unwrap();
+        let config = |ids: Vec<u64>| Command::Config {
+            voters: vec![1, 2, 3],
+            storage_ids: ids,
+        };
+        assert!(config(vec![101, 102, 103]).valid());
+        assert!(!config(vec![101, 102]).valid(), "one ID missing");
+        assert!(!config(vec![101, 0, 103]).valid(), "a zero ID");
+        let (_, ids) = config(vec![101, 102, 103]).members().unwrap();
+        assert_eq!((ids.of(2), ids.of(4)), (102, 0));
+        assert_eq!(
+            Command::configuration(voters, ids),
+            config(vec![101, 102, 103])
+        );
+
+        let snapshot = |ids: Vec<u64>| {
+            envelope(Rpc::InstallSnapshot {
+                term: 1,
+                leader_id: 1,
+                last_included_index: 5,
+                last_included_term: 1,
+                voters: 0b1110,
+                storage_ids: ids,
+                total_len: 1,
+                total_crc: crc32c(b"x"),
+                offset: 0,
+                data: "78".into(),
+                done: true,
+            })
+        };
+        assert!(snapshot(vec![101, 102, 103]).valid_for(2));
+        assert!(
+            !snapshot(vec![101, 102]).valid_for(2),
+            "IDs do not match the voters"
+        );
+        assert!(!snapshot(vec![101, 102, 0]).valid_for(2), "a zero ID");
+
+        let base = LogBase { index: 5, term: 1 };
+        let partial = StorageIds([0, 101, 102, 0, 0, 0, 0, 0]);
+        assert!(
+            !Snapshot::new(base, voters, partial, b"x".to_vec()).valid(),
+            "voter 3 has no ID"
+        );
+        assert!(Snapshot::new(base, voters, partial.with(3, 103), b"x".to_vec()).valid());
+        assert!(
+            !Snapshot::new(
+                base,
+                voters,
+                partial.with(3, 103).with(4, 104),
+                b"x".to_vec()
+            )
+            .valid(),
+            "a non-voter with an ID"
+        );
+    }
+
+    /// docs/CLUSTER_IDENTITY.md §5: the admission table, row by row.
+    #[test]
+    fn admission_follows_the_cluster_uid() {
+        let request = append(0, 0, vec![]);
+        let mut response = envelope(Rpc::AppendResponse {
+            term: 5,
+            success: true,
+            matched_through: 0,
+            last_log_index: 0,
+        });
+        assert_eq!(admit(Some(7), &request), Admission::Deliver);
+        assert_eq!(admit(Some(8), &request), Admission::Drop, "another cluster");
+        assert_eq!(
+            admit(None, &request),
+            Admission::Adopt(7),
+            "a new node learns it"
+        );
+        assert_eq!(
+            admit(None, &response),
+            Admission::Drop,
+            "only a leader's message teaches it"
+        );
+        let vote = envelope(Rpc::RequestVote {
+            term: 5,
+            candidate_id: 1,
+            last_log_index: 0,
+            last_log_term: 0,
+        });
+        assert_eq!(admit(None, &vote), Admission::Drop);
+        response.cluster_uid = 8;
+        assert_eq!(admit(Some(7), &response), Admission::Drop);
     }
 }

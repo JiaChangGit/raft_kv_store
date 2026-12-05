@@ -10,6 +10,7 @@ fn config(index: u64, term: u64, ids: &[NodeId]) -> LogEntry {
         term,
         command: Command::Config {
             voters: ids.to_vec(),
+            storage_ids: sids_of(ids),
         },
     }
 }
@@ -48,7 +49,7 @@ impl Net {
         Self {
             cores: nodes
                 .iter()
-                .map(|(id, state)| (*id, Core::new(*id, state.clone()).unwrap()))
+                .map(|(id, state)| (*id, test_core(*id, state.clone()).unwrap()))
                 .collect(),
             queue: vec![],
             applied: BTreeMap::new(),
@@ -67,7 +68,20 @@ impl Net {
     fn execute(&mut self, id: NodeId, effects: Vec<Effect>) {
         for effect in effects {
             match effect {
-                Effect::Persist { barrier_id, .. } | Effect::PersistSnapshot { barrier_id, .. } => {
+                Effect::Persist { barrier_id, .. } => {
+                    let more = self.cores.get_mut(&id).unwrap().persisted(barrier_id);
+                    self.execute(id, more);
+                }
+                Effect::PersistSnapshot {
+                    barrier_id,
+                    snapshot,
+                    restore,
+                    ..
+                } => {
+                    // An installed snapshot replaces the state machine up to its base.
+                    if restore {
+                        self.last_applied.insert(id, snapshot.base.index);
+                    }
                     let more = self.cores.get_mut(&id).unwrap().persisted(barrier_id);
                     self.execute(id, more);
                 }
@@ -145,7 +159,7 @@ impl Net {
     /// A crash and restart: only durable state survives (all of it is durable here).
     fn restart(&mut self, id: NodeId) {
         let core = &self.cores[&id];
-        let restored = Core::restore(id, core.state.clone(), core.snapshot().cloned()).unwrap();
+        let restored = test_restore(id, core.state.clone(), core.snapshot().cloned()).unwrap();
         self.last_applied.insert(id, restored.last_applied);
         self.cores.insert(id, restored);
     }
@@ -166,7 +180,7 @@ fn all(_: NodeId, _: NodeId) -> bool {
 /// Node 1 bootstrapped alone (dissertation §4.4), elected and settled; nodes
 /// in `fresh` start with empty logs.
 fn bootstrapped(fresh: &[NodeId]) -> Net {
-    let mut nodes = vec![(1, bootstrap_state(1))];
+    let mut nodes = vec![(1, bootstrap_state(1, sid(1)))];
     nodes.extend(fresh.iter().map(|id| (*id, DurableState::default())));
     let mut net = Net::new(&nodes);
     net.timeout(1);
@@ -194,7 +208,7 @@ fn settled(n: NodeId) -> Net {
 
 #[test]
 fn a_bootstrapped_node_elects_itself_once_its_vote_is_durable() {
-    let mut n = Core::new(1, bootstrap_state(1)).unwrap();
+    let mut n = test_core(1, bootstrap_state(1, sid(1))).unwrap();
     assert_eq!(n.configuration(), Some((1, voters(&[1]))));
     let fx = n.step(Event::ElectionTimeout { generation: 0 });
     let Some(Effect::Persist { barrier_id, delta }) = fx.first() else {
@@ -232,7 +246,7 @@ fn a_bootstrapped_node_elects_itself_once_its_vote_is_durable() {
 
 #[test]
 fn a_node_without_configuration_never_campaigns() {
-    let mut n = Core::new(2, DurableState::default()).unwrap();
+    let mut n = test_core(2, DurableState::default()).unwrap();
     assert_eq!(n.configuration(), None);
     assert!(n.step(Event::ElectionTimeout { generation: 0 }).is_empty());
     assert_eq!((n.role, n.state.term), (Role::Follower, 0));
@@ -240,6 +254,8 @@ fn a_node_without_configuration_never_campaigns() {
     let fx = n.step(Event::Message(Envelope {
         version: 1,
         cluster_id: CLUSTER.into(),
+        cluster_uid: 7,
+        storage_id: sid(1),
         from: 1,
         to: 2,
         rpc_id: 1,
@@ -467,6 +483,8 @@ fn new_term_append(from: NodeId, to: NodeId, term: Term) -> Envelope {
     Envelope {
         version: 1,
         cluster_id: CLUSTER.into(),
+        cluster_uid: 7,
+        storage_id: sid(from),
         from,
         to,
         rpc_id: 99,
@@ -710,6 +728,8 @@ fn vote_request(from: NodeId, to: NodeId, term: Term) -> Envelope {
     Envelope {
         version: 1,
         cluster_id: CLUSTER.into(),
+        cluster_uid: 7,
+        storage_id: sid(from),
         from,
         to,
         rpc_id: 77,
@@ -726,7 +746,7 @@ fn vote_request(from: NodeId, to: NodeId, term: Term) -> Envelope {
 fn only_voters_of_the_configuration_count() {
     // A candidate in {1,2,3} is not elected by nodes 4 and 5.
     let state = DurableState::new(1, None, vec![config(1, 1, &[1, 2, 3])]);
-    let mut n = Core::new(1, state).unwrap();
+    let mut n = test_core(1, state).unwrap();
     let fx = n.step(Event::ElectionTimeout { generation: 0 });
     let asked: Vec<NodeId> = fx
         .iter()
@@ -746,6 +766,8 @@ fn only_voters_of_the_configuration_count() {
         n.step(Event::Message(Envelope {
             version: 1,
             cluster_id: CLUSTER.into(),
+            cluster_uid: 7,
+            storage_id: sid(outsider),
             from: outsider,
             to: 1,
             rpc_id: 1,
@@ -844,13 +866,13 @@ fn a_snapshot_records_the_configuration_at_its_position() {
     );
     // A node that has only the snapshot uses its configuration.
     let state = DurableState::with_base(2, None, snapshot.base, vec![]);
-    let restored = Core::restore(2, state, Some(snapshot)).unwrap();
+    let restored = test_restore(2, state, Some(snapshot)).unwrap();
     assert_eq!(restored.configuration(), Some((2, voters(&[1, 2, 3]))));
 }
 
 #[test]
 fn a_truncated_configuration_falls_back_to_the_previous_one() {
-    let mut n = Core::new(
+    let mut n = test_core(
         3,
         DurableState::new(
             2,
@@ -868,6 +890,8 @@ fn a_truncated_configuration_falls_back_to_the_previous_one() {
     let fx = n.step(Event::Message(Envelope {
         version: 1,
         cluster_id: CLUSTER.into(),
+        cluster_uid: 7,
+        storage_id: sid(2),
         from: 2,
         to: 3,
         rpc_id: 5,
@@ -882,4 +906,153 @@ fn a_truncated_configuration_falls_back_to_the_previous_one() {
     }));
     assert!(matches!(fx.first(), Some(Effect::Persist { .. })));
     assert_eq!(n.configuration(), Some((1, voters(&[1, 2, 3]))));
+}
+
+// S17: storage IDs (docs/CLUSTER_IDENTITY.md §5, §9).
+
+impl Net {
+    /// Node `id`'s data directory was wiped: it restarts empty with a new
+    /// storage ID. It knows the cluster UID, as if a leader had taught it.
+    fn wipe(&mut self, id: NodeId, storage_id: u64) {
+        let mut core = Core::new(id, storage_id, DurableState::default()).unwrap();
+        core.set_cluster_uid(TEST_CLUSTER);
+        self.last_applied.insert(id, 0);
+        self.cores.insert(id, core);
+    }
+}
+fn link(a: NodeId, b: NodeId) -> impl Fn(NodeId, NodeId) -> bool {
+    move |from, to| (from, to) == (a, b) || (from, to) == (b, a)
+}
+
+#[test]
+fn acknowledgements_from_a_wiped_voter_do_not_commit() {
+    let mut net = settled(3);
+    net.wipe(3, 903);
+    net.run(1, Event::Propose(put(1)));
+    // Node 3 answers first; the request to node 2 waits in the queue.
+    net.deliver_one(1, 3);
+    net.deliver_one(3, 1);
+    assert_eq!(
+        net.core(1).commit_index,
+        2,
+        "node 3 alone is not a majority with 1"
+    );
+    assert_eq!(net.core(1).stale_members(), voters(&[3]));
+    assert_eq!(net.core(1).stale_replies, 1);
+    net.deliver(all);
+    assert_eq!(net.core(1).commit_index, 3, "node 2's acknowledgement does");
+}
+
+#[test]
+fn a_vote_from_a_wiped_voter_does_not_count() {
+    let mut net = settled(3);
+    net.wipe(3, 903);
+    // Node 2 campaigns in term 3; the wiped node 3 has no vote to remember and grants.
+    net.expire_contact(2);
+    net.timeout(2);
+    net.deliver(link(2, 3));
+    assert_eq!(
+        net.core(3).state.voted_for,
+        Some(2),
+        "the wiped node granted"
+    );
+    assert_eq!(
+        net.core(2).role,
+        Role::Candidate,
+        "but its vote does not elect node 2"
+    );
+    assert_eq!(net.core(2).stale_replies, 1);
+}
+
+#[test]
+fn a_node_listed_with_another_storage_id_never_campaigns() {
+    let state = DurableState::new(1, None, vec![config(1, 1, &[1, 2, 3])]);
+    let mut replaced = Core::new(3, 903, state.clone()).unwrap();
+    replaced.set_cluster_uid(TEST_CLUSTER);
+    assert!(!replaced.is_member());
+    let fx = replaced.step(Event::ElectionTimeout { generation: 0 });
+    assert!(
+        !fx.iter().any(|e| matches!(e, Effect::Send(_))),
+        "no RequestVote: {fx:?}"
+    );
+    assert_eq!(replaced.role, Role::Follower);
+    let mut original = test_core(3, state).unwrap();
+    assert!(original.is_member());
+    let fx = original.step(Event::ElectionTimeout { generation: 0 });
+    assert!(
+        fx.iter().any(|e| matches!(e, Effect::Send(_))),
+        "the original does campaign"
+    );
+}
+
+#[test]
+fn a_catch_up_fails_when_the_new_node_changes_storage() {
+    let mut net = bootstrapped(&[2]);
+    net.change(1, 10, Change::Add(2));
+    net.deliver_one(1, 2);
+    net.deliver_one(2, 1);
+    net.wipe(2, 902);
+    net.deliver(all);
+    assert_eq!(net.answers, [(10, Err("CATCH_UP_FAILED"))]);
+    assert_eq!(net.core(1).configuration(), Some((1, voters(&[1]))));
+}
+
+#[test]
+fn removing_and_adding_a_wiped_voter_records_its_new_storage_id() {
+    let mut net = settled(3);
+    net.wipe(3, 903);
+    net.heartbeat(1);
+    net.deliver(all);
+    assert_eq!(net.core(1).stale_members(), voters(&[3]));
+    // Adding a member that is already listed changes nothing (S4, §7 step 6).
+    net.change(1, 30, Change::Add(3));
+    assert_eq!(net.answers, [(30, Ok(voters(&[1, 2, 3])))]);
+    assert_eq!(net.core(1).configuration(), Some((1, voters(&[1, 2, 3]))));
+    net.change(1, 31, Change::Remove(3));
+    net.deliver(all);
+    net.change(1, 32, Change::Add(3));
+    net.deliver(all);
+    assert_eq!(
+        net.answers[1..],
+        [(31, Ok(voters(&[1, 2]))), (32, Ok(voters(&[1, 2, 3])))]
+    );
+    let (index, _) = net.core(1).configuration().unwrap();
+    assert_eq!(
+        net.core(1).state.entry(index).unwrap().command,
+        Command::Config {
+            voters: vec![1, 2, 3],
+            storage_ids: vec![101, 102, 903]
+        }
+    );
+    assert!(net.core(1).stale_members().is_empty());
+    // Node 3 counts again: with node 2 cut off, 1 and 3 commit a write.
+    let before = net.core(1).commit_index;
+    net.run(1, Event::Propose(put(1)));
+    net.deliver(link(1, 3));
+    assert_eq!(net.core(1).commit_index, before + 1);
+}
+
+#[test]
+fn a_snapshot_sent_to_a_new_node_carries_the_storage_ids() {
+    let mut net = bootstrapped(&[2]);
+    net.run(
+        1,
+        Event::Compact {
+            index: 2,
+            data: b"kv".to_vec(),
+        },
+    );
+    assert_eq!(
+        net.core(1).snapshot().unwrap().storage_ids,
+        sids(voters(&[1]))
+    );
+    net.change(1, 40, Change::Add(2));
+    net.deliver(all);
+    assert_eq!(net.answers, [(40, Ok(voters(&[1, 2])))]);
+    let installed = net
+        .core(2)
+        .snapshot()
+        .expect("node 2 caught up from the snapshot");
+    assert_eq!(installed.storage_ids, sids(voters(&[1])));
+    assert!(net.core(2).is_member());
 }

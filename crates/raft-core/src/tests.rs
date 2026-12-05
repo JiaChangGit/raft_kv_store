@@ -14,6 +14,7 @@ fn config(index: u64, term: u64) -> LogEntry {
         term,
         command: Command::Config {
             voters: vec![1, 2, 3],
+            storage_ids: sids_of(&[1, 2, 3]),
         },
     }
 }
@@ -27,6 +28,8 @@ fn env(from: u8, to: u8, rpc_id: u64, body: Rpc) -> Envelope {
     Envelope {
         version: 1,
         cluster_id: CLUSTER.into(),
+        cluster_uid: 7,
+        storage_id: sid(from),
         from,
         to,
         rpc_id,
@@ -45,7 +48,7 @@ fn complete(n: &mut Core, effects: Vec<Effect>) -> Vec<Effect> {
     result
 }
 fn elected() -> (Core, Vec<Effect>) {
-    let mut n = Core::new(1, three_nodes()).unwrap();
+    let mut n = test_core(1, three_nodes()).unwrap();
     let fx = n.step(Event::ElectionTimeout { generation: 0 });
     let fx = complete(&mut n, fx);
     let request = fx
@@ -71,7 +74,7 @@ fn elected() -> (Core, Vec<Effect>) {
 #[test]
 fn previous_term_entry_requires_current_term_commit() {
     let state = DurableState::new(2, Some(1), vec![config(1, 1), entry(2, 2)]);
-    let mut n = Core::new(1, state).unwrap();
+    let mut n = test_core(1, state).unwrap();
     n.role = Role::Leader;
     n.matches[1] = 2;
     n.matches[2] = 1;
@@ -95,7 +98,7 @@ fn previous_term_entry_requires_current_term_commit() {
     );
     // Entry 1 is durable on the leader, entry 2 only in its RAM. Follower 2
     // holds both: entry 1 is committed by {1, 2}, entry 2 is not.
-    let mut before_sync = Core::new(1, DurableState::new(1, Some(1), vec![config(1, 1)])).unwrap();
+    let mut before_sync = test_core(1, DurableState::new(1, Some(1), vec![config(1, 1)])).unwrap();
     before_sync.role = Role::Leader;
     before_sync.matches[1] = 1;
     before_sync.state.push(entry(2, 1));
@@ -108,7 +111,7 @@ fn previous_term_entry_requires_current_term_commit() {
 }
 #[test]
 fn conflicting_suffix_repaired() {
-    let mut n = Core::new(
+    let mut n = test_core(
         2,
         DurableState::new(3, None, vec![entry(1, 1), entry(2, 2), entry(3, 2)]),
     )
@@ -185,7 +188,7 @@ fn conflicting_suffix_repaired() {
             ..
         })
     )));
-    let mut n = Core::new(
+    let mut n = test_core(
         2,
         DurableState::new(3, None, vec![entry(1, 1), entry(2, 2), entry(3, 2)]),
     )

@@ -14,6 +14,8 @@ fn env(from: u8, to: u8, rpc_id: u64, body: Rpc) -> Envelope {
     Envelope {
         version: 1,
         cluster_id: CLUSTER.into(),
+        cluster_uid: 7,
+        storage_id: sid(from),
         from,
         to,
         rpc_id,
@@ -62,8 +64,8 @@ fn complete(n: &mut Core, effects: Vec<Effect>) -> Vec<Effect> {
 /// Node 1 as leader of term 4 whose log was compacted through index 5.
 fn compacted_leader(data: &[u8]) -> Core {
     let state = DurableState::with_base(3, Some(1), base(5, 2), vec![noop(6, 3), noop(7, 3)]);
-    let snapshot = Snapshot::new(base(5, 2), three(), data.to_vec());
-    let mut n = Core::restore(1, state, Some(snapshot)).unwrap();
+    let snapshot = Snapshot::new(base(5, 2), three(), sids(three()), data.to_vec());
+    let mut n = test_restore(1, state, Some(snapshot)).unwrap();
     let fx = n.step(Event::ElectionTimeout { generation: 0 });
     let request = fx
         .iter()
@@ -115,15 +117,20 @@ fn snapshot_reply(rpc_id: u64, success: bool, next_offset: u64, done: bool) -> E
 fn restore_requires_the_snapshot_matching_the_base() {
     let state = DurableState::with_base(3, None, base(5, 2), vec![]);
     assert!(
-        Core::restore(1, state.clone(), None).is_err(),
+        test_restore(1, state.clone(), None).is_err(),
         "base without snapshot"
     );
-    let other = Snapshot::new(base(4, 2), three(), b"x".to_vec());
-    assert!(Core::restore(1, state.clone(), Some(other)).is_err());
-    let core = Core::restore(
+    let other = Snapshot::new(base(4, 2), three(), sids(three()), b"x".to_vec());
+    assert!(test_restore(1, state.clone(), Some(other)).is_err());
+    let core = test_restore(
         1,
         state,
-        Some(Snapshot::new(base(5, 2), three(), b"x".to_vec())),
+        Some(Snapshot::new(
+            base(5, 2),
+            three(),
+            sids(three()),
+            b"x".to_vec(),
+        )),
     )
     .unwrap();
     assert_eq!((core.commit_index, core.last_applied), (5, 5));
@@ -138,10 +145,11 @@ fn compaction_only_covers_applied_entries() {
         term: 2,
         command: Command::Config {
             voters: vec![1, 2, 3],
+            storage_ids: sids_of(&[1, 2, 3]),
         },
     };
     let entries = std::iter::once(config).chain((2..=4).map(|i| noop(i, 2)));
-    let mut n = Core::new(1, DurableState::new(2, Some(1), entries.collect())).unwrap();
+    let mut n = test_core(1, DurableState::new(2, Some(1), entries.collect())).unwrap();
     n.commit_index = 3;
     n.last_applied = 3;
     for (what, index, data) in [
@@ -297,7 +305,7 @@ fn follower(terms: [u64; 6]) -> Core {
         .enumerate()
         .map(|(i, t)| noop(i as u64 + 1, *t))
         .collect();
-    let mut n = Core::new(2, DurableState::new(2, None, entries)).unwrap();
+    let mut n = test_core(2, DurableState::new(2, None, entries)).unwrap();
     n.commit_index = 2;
     n.last_applied = 2;
     n
@@ -313,6 +321,7 @@ fn install(rpc_id: u64, term: u64, at: LogBase, offset: u64, data: &[u8], whole:
             last_included_index: at.index,
             last_included_term: at.term,
             voters: three().bits(),
+            storage_ids: sids(three()).list(three()),
             total_len: whole.len() as u64,
             total_crc: crc32c(whole),
             offset,
@@ -460,7 +469,7 @@ fn a_higher_term_install_persists_term_and_snapshot_together() {
 
 #[test]
 fn append_entries_that_start_before_the_base_count_as_matching() {
-    let snapshot = Snapshot::new(base(5, 2), three(), b"s".to_vec());
+    let snapshot = Snapshot::new(base(5, 2), three(), sids(three()), b"s".to_vec());
     let state = DurableState::with_base(3, None, base(5, 2), vec![noop(6, 2)]);
     let append = |prev_log_index, prev_log_term, entries: Vec<LogEntry>| {
         Event::Message(env(
@@ -485,7 +494,7 @@ fn append_entries_that_start_before_the_base_count_as_matching() {
         }) => (*success, *matched_through),
         other => panic!("expected AppendResponse, got {other:?}"),
     };
-    let restored = || Core::restore(2, state.clone(), Some(snapshot.clone())).unwrap();
+    let restored = || test_restore(2, state.clone(), Some(snapshot.clone())).unwrap();
 
     let mut n = restored();
     let fx = n.step(append(

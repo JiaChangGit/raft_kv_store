@@ -31,11 +31,11 @@ fn simulation_seed_is_replayable() {
 fn node_ids_are_one_to_seven() {
     for id in 1..=MAX_NODE {
         assert!(valid_node(id));
-        assert!(raft_core::Core::new(id, DurableState::default()).is_ok());
+        assert!(raft_core::Core::new(id, 100 + u64::from(id), DurableState::default()).is_ok());
     }
     for id in [0, MAX_NODE + 1, u8::MAX] {
         assert!(!valid_node(id));
-        assert!(raft_core::Core::new(id, DurableState::default()).is_err());
+        assert!(raft_core::Core::new(id, 100 + u64::from(id), DurableState::default()).is_err());
     }
     assert_eq!(raft_sim::SLOTS, 5, "the simulator uses five of them");
 }

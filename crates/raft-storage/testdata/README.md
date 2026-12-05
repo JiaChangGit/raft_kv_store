@@ -12,3 +12,8 @@ cargo run --release --locked -p raft-storage --example g6_old -- 輸出目錄
 ```
 
 這個檔案釘住「S5 起改走 `save_delta`，寫出的位元組和 S5 之前完全相同」。格式若要改，這份檔案與測試要一起改，並說明原因。
+
+S17（2026-12-05）在設定 entry 加了 `storage_ids`（`docs/CLUSTER_IDENTITY.md` §4）。這份檔案**不重新產生**，仍是 S5 之前寫出的原檔；
+測試用 `with_storage_ids` 把其中唯一一筆設定 record 改成 S17 的寫法（JSON 多 `storage_ids`，重算那筆 record 的長度與兩個 checksum），
+其餘每個位元組仍要和原檔相同。
+

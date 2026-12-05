@@ -8,6 +8,7 @@ fn config(index: u64) -> LogEntry {
         term: 1,
         command: Command::Config {
             voters: vec![1, 2, 3],
+            storage_ids: sids_of(&[1, 2, 3]),
         },
     }
 }
@@ -32,6 +33,8 @@ fn env(from: u8, to: u8, rpc_id: u64, body: Rpc) -> Envelope {
     Envelope {
         version: 1,
         cluster_id: CLUSTER.into(),
+        cluster_uid: 7,
+        storage_id: sid(from),
         from,
         to,
         rpc_id,
@@ -70,7 +73,7 @@ fn appends(effects: &[Effect]) -> Vec<(NodeId, u64, usize)> {
 fn leader(extra: u64) -> Core {
     let mut entries = vec![config(1)];
     entries.extend((2..2 + extra).map(|i| noop(i, 1)));
-    let mut n = Core::new(1, DurableState::new(1, None, entries)).unwrap();
+    let mut n = test_core(1, DurableState::new(1, None, entries)).unwrap();
     let fx = n.step(Event::ElectionTimeout { generation: 0 });
     let fx = complete(&mut n, fx);
     let vote = fx
@@ -169,7 +172,7 @@ fn a_batch_is_one_barrier_and_one_append_per_follower() {
     assert!(sent.iter().all(|(_, _, count)| *count == 4), "{sent:?}");
 
     // Not the leader: every request is turned away, nothing is persisted.
-    let mut follower = Core::new(2, DurableState::new(1, None, vec![config(1)])).unwrap();
+    let mut follower = test_core(2, DurableState::new(1, None, vec![config(1)])).unwrap();
     let fx = follower.step(Event::ProposeBatch(vec![put(1, 8), put(2, 8)]));
     assert_eq!(fx.len(), 2);
     assert!(
@@ -225,7 +228,7 @@ fn an_append_carries_at_most_one_batch() {
 #[test]
 fn a_follower_accepts_a_full_batch_and_refuses_one_more() {
     let receive = |count: u64| {
-        let mut n = Core::new(2, DurableState::new(2, None, vec![config(1)])).unwrap();
+        let mut n = test_core(2, DurableState::new(2, None, vec![config(1)])).unwrap();
         let fx = n.step(Event::Message(env(
             1,
             2,

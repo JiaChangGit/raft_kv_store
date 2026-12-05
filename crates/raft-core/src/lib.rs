@@ -30,22 +30,61 @@ pub const CATCH_UP_SHORT_ROUND: u32 = 4;
 pub const CATCH_UP_MAX_HEARTBEATS: u32 = 100;
 
 /// One membership change (docs/MEMBERSHIP.md §7).
+/// Tests give node n the storage ID 100 + n.
+#[cfg(test)]
+pub(crate) fn sid(id: NodeId) -> u64 {
+    100 + u64::from(id)
+}
+/// The storage IDs of `voters` under the [`sid`] convention.
+#[cfg(test)]
+pub(crate) fn sids(voters: Voters) -> StorageIds {
+    voters
+        .ids()
+        .fold(StorageIds::default(), |ids, id| ids.with(id, sid(id)))
+}
+/// The cluster UID of every test core.
+#[cfg(test)]
+pub(crate) const TEST_CLUSTER: u64 = 7;
+/// A test core with the [`sid`] storage ID that already knows its cluster.
+#[cfg(test)]
+pub(crate) fn test_core(id: NodeId, state: DurableState) -> Result<Core, String> {
+    test_restore(id, state, None)
+}
+#[cfg(test)]
+pub(crate) fn test_restore(
+    id: NodeId,
+    state: DurableState,
+    snapshot: Option<Snapshot>,
+) -> Result<Core, String> {
+    let mut core = Core::restore(id, sid(id), state, snapshot)?;
+    core.set_cluster_uid(TEST_CLUSTER);
+    Ok(core)
+}
+/// The `storage_ids` of a configuration entry listing `voters`.
+#[cfg(test)]
+pub(crate) fn sids_of(voters: &[NodeId]) -> Vec<u64> {
+    voters.iter().map(|id| sid(*id)).collect()
+}
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Change {
     Add(NodeId),
     Remove(NodeId),
 }
 /// The first configuration of a new cluster (dissertation §4.4): term 1 and a
-/// configuration entry listing only `id`. The host writes it to an empty data
+/// configuration entry listing only `id`, with its storage ID
+/// (docs/CLUSTER_IDENTITY.md §5). The host writes it to an empty data
 /// directory when asked to bootstrap.
-pub fn bootstrap_state(id: NodeId) -> DurableState {
+pub fn bootstrap_state(id: NodeId, storage_id: u64) -> DurableState {
     DurableState::new(
         1,
         None,
         vec![LogEntry {
             index: 1,
             term: 1,
-            command: Command::Config { voters: vec![id] },
+            command: Command::Config {
+                voters: vec![id],
+                storage_ids: vec![storage_id],
+            },
         }],
     )
 }
@@ -189,6 +228,9 @@ enum Phase {
     /// round started; `round_beats` counts heartbeats within it.
     CatchingUp {
         node: NodeId,
+        /// The storage ID its first reply carried (docs/CLUSTER_IDENTITY.md §5);
+        /// zero until then.
+        storage_id: u64,
         round: u32,
         target: LogIndex,
         round_beats: u32,
@@ -210,6 +252,10 @@ struct Receiving {
 #[derive(Clone, Debug)]
 pub struct Core {
     pub id: NodeId,
+    /// This node's data directory and cluster (docs/CLUSTER_IDENTITY.md §4);
+    /// the host sets the cluster UID once it is known.
+    pub storage_id: u64,
+    cluster_uid: u64,
     pub state: DurableState,
     pub role: Role,
     pub commit_index: u64,
@@ -232,7 +278,11 @@ pub struct Core {
     snapshot: Option<Snapshot>,
     /// The configuration at the log base, from the snapshot there (None
     /// without a snapshot). It applies when the log holds no configuration.
-    base_voters: Option<Voters>,
+    base_members: Option<(Voters, StorageIds)>,
+    /// The storage ID each node's latest reply carried, and how many replies
+    /// from a voter with another storage ID were dropped (docs/CLUSTER_IDENTITY.md §5).
+    seen_storage: [u64; SLOTS],
+    pub stale_replies: u64,
     pending_snapshot: Option<Snapshot>,
     /// Requested during this step; becomes a PersistSnapshot barrier at its end.
     requested_snapshot: Option<(Snapshot, bool)>,
@@ -258,23 +308,26 @@ pub struct Core {
 }
 impl Core {
     /// A node whose log starts at index 1 (no snapshot).
-    pub fn new(id: NodeId, state: DurableState) -> Result<Self, String> {
-        Self::restore(id, state, None)
+    pub fn new(id: NodeId, storage_id: u64, state: DurableState) -> Result<Self, String> {
+        Self::restore(id, storage_id, state, None)
     }
     /// A node recovered from storage: the log base must be the snapshot's position.
     pub fn restore(
         id: NodeId,
+        storage_id: u64,
         state: DurableState,
         snapshot: Option<Snapshot>,
     ) -> Result<Self, String> {
-        if !valid_node(id) || !state.valid() {
+        if !valid_node(id) || storage_id == 0 || !state.valid() {
             return Err("invalid identity or durable state".into());
         }
         let snapshot_base = snapshot.as_ref().map(|s| s.base).unwrap_or_default();
         if state.base() != snapshot_base || snapshot.as_ref().is_some_and(|s| !s.valid()) {
             return Err("log base must equal the durable snapshot's position".into());
         }
-        let base_voters = snapshot.as_ref().and_then(|s| Voters::from_bits(s.voters));
+        let base_members = snapshot
+            .as_ref()
+            .and_then(|s| Some((Voters::from_bits(s.voters)?, s.storage_ids)));
         let durable_index = state.last_index();
         let mut state = state;
         state.mark_clean();
@@ -283,6 +336,8 @@ impl Core {
         let snapshot_index = state.base().index;
         Ok(Self {
             id,
+            storage_id,
+            cluster_uid: 0,
             state,
             role: Role::Follower,
             commit_index: snapshot_index,
@@ -301,7 +356,9 @@ impl Core {
             barrier_serial: 0,
             pending_barrier: None,
             snapshot,
-            base_voters,
+            base_members,
+            seen_storage: [0; SLOTS],
+            stale_replies: 0,
             pending_snapshot: None,
             requested_snapshot: None,
             transfer: [None; SLOTS],
@@ -323,9 +380,56 @@ impl Core {
     /// snapshot's (at the base index); `None` for a node never configured.
     pub fn configuration(&self) -> Option<(LogIndex, Voters)> {
         self.state.latest_config().or_else(|| {
-            self.base_voters
-                .map(|voters| (self.state.base().index, voters))
+            self.base_members
+                .map(|(voters, _)| (self.state.base().index, voters))
         })
+    }
+    /// The configuration at `index` (which must not be compacted), with the
+    /// storage IDs it recorded.
+    fn members_at(&self, index: LogIndex) -> Option<(Voters, StorageIds)> {
+        self.state
+            .members_at(index)
+            .map(|(_, voters, ids)| (voters, ids))
+            .or(self.base_members)
+    }
+    /// The storage IDs of the configuration in effect.
+    fn storage_ids(&self) -> StorageIds {
+        self.members_at(self.state.last_index())
+            .map(|(_, ids)| ids)
+            .unwrap_or_default()
+    }
+    /// The cluster UID stamped on every message; 0 until the host knows it.
+    pub fn cluster_uid(&self) -> u64 {
+        self.cluster_uid
+    }
+    /// The host learned or created the cluster UID and has stored it (§5).
+    pub fn set_cluster_uid(&mut self, uid: u64) {
+        self.cluster_uid = uid;
+    }
+    /// A voter of the configuration in effect, with the storage ID it recorded
+    /// for this node (docs/CLUSTER_IDENTITY.md §5).
+    pub fn is_member(&self) -> bool {
+        self.voters().contains(self.id) && self.storage_ids().of(self.id) == self.storage_id
+    }
+    /// The configuration in effect with its storage IDs.
+    pub fn members(&self) -> Option<(Voters, StorageIds)> {
+        self.members_at(self.state.last_index())
+    }
+    /// This node's ID is in the configuration in effect, whatever storage ID it records.
+    pub fn voters_contain_self(&self) -> bool {
+        self.voters().contains(self.id)
+    }
+    /// Voters whose latest reply carried another storage ID than the
+    /// configuration recorded: their data directory was replaced (§6).
+    pub fn stale_members(&self) -> Voters {
+        let ids = self.storage_ids();
+        self.voters()
+            .ids()
+            .filter(|node| {
+                let seen = self.seen_storage[*node as usize];
+                seen != 0 && seen != ids.of(*node)
+            })
+            .fold(Voters::default(), Voters::with)
     }
     fn voters(&self) -> Voters {
         self.configuration()
@@ -334,10 +438,7 @@ impl Core {
     }
     /// The configuration at `index` (which must not be compacted).
     fn voters_at(&self, index: LogIndex) -> Option<Voters> {
-        self.state
-            .config_at(index)
-            .map(|(_, voters)| voters)
-            .or(self.base_voters)
+        self.members_at(index).map(|(voters, _)| voters)
     }
     /// The node being caught up before it is added (docs/MEMBERSHIP.md §8).
     pub fn catching_up(&self) -> Option<NodeId> {
@@ -351,9 +452,12 @@ impl Core {
     }
     /// docs/MEMBERSHIP.md §9.2: no configuration, no election; a node outside
     /// its configuration campaigns only until it knows that one is committed.
+    /// A node listed with another storage ID never campaigns: its data was
+    /// replaced, so it may have forgotten a vote (docs/CLUSTER_IDENTITY.md §5).
     fn may_campaign(&self) -> bool {
         match self.configuration() {
             None => false,
+            Some(_) if self.voters().contains(self.id) && !self.is_member() => false,
             Some((index, voters)) => voters.contains(self.id) || self.commit_index < index,
         }
     }
@@ -571,15 +675,15 @@ impl Core {
         }
         // The snapshot records the configuration at its position (§5); it is
         // committed, since only applied entries are covered.
-        let Some(voters) = self.voters_at(index) else {
+        let Some((voters, ids)) = self.members_at(index) else {
             return;
         };
-        let snapshot = Snapshot::new(LogBase { index, term }, voters, data);
+        let snapshot = Snapshot::new(LogBase { index, term }, voters, ids, data);
         if !snapshot.valid() {
             return;
         }
         self.state = adopt_snapshot(&self.state, snapshot.base);
-        self.base_voters = Some(voters);
+        self.base_members = Some((voters, ids));
         self.requested_snapshot = Some((snapshot, false));
     }
     /// docs/READ_INDEX.md §6.2 step 1-3.
@@ -718,6 +822,8 @@ impl Core {
         effects.push(Effect::Send(Envelope {
             version: 1,
             cluster_id: CLUSTER.into(),
+            cluster_uid: self.cluster_uid,
+            storage_id: self.storage_id,
             from: self.id,
             to,
             rpc_id,
@@ -877,6 +983,9 @@ impl Core {
                 last_included_index: snapshot.base.index,
                 last_included_term: snapshot.base.term,
                 voters: snapshot.voters,
+                storage_ids: Voters::from_bits(snapshot.voters)
+                    .map(|voters| snapshot.storage_ids.list(voters))
+                    .unwrap_or_default(),
                 total_len: total,
                 total_crc: snapshot.crc(),
                 offset: start as u64,
@@ -999,11 +1108,13 @@ impl Core {
         match change.change {
             Change::Remove(node) => {
                 let voters = self.voters().without(node);
-                self.append_config(voters, effects);
+                let ids = self.storage_ids().without(node);
+                self.append_config(voters, ids, effects);
             }
             Change::Add(node) => {
                 change.phase = Phase::CatchingUp {
                     node,
+                    storage_id: 0,
                     round: 1,
                     target: self.state.last_index(),
                     round_beats: 0,
@@ -1016,15 +1127,13 @@ impl Core {
         }
     }
     /// Append the configuration entry for the pending change (§7 steps 6-7).
-    fn append_config(&mut self, voters: Voters, effects: &mut Vec<Effect>) {
+    fn append_config(&mut self, voters: Voters, ids: StorageIds, effects: &mut Vec<Effect>) {
         let before = self.targets();
         let index = self.state.last_index() + 1;
         self.state.push(LogEntry {
             index,
             term: self.state.term,
-            command: Command::Config {
-                voters: voters.to_vec(),
-            },
+            command: Command::configuration(voters, ids),
         });
         if let Some(change) = self.pending_change.as_mut() {
             change.phase = Phase::Appended { index };
@@ -1048,6 +1157,7 @@ impl Core {
             phase:
                 Phase::CatchingUp {
                     node,
+                    storage_id,
                     round,
                     target,
                     round_beats,
@@ -1058,12 +1168,14 @@ impl Core {
         else {
             return;
         };
-        let node = *node;
+        let (node, storage_id) = (*node, *storage_id);
         while self.matches[node as usize] >= *target {
             if *round == CATCH_UP_ROUNDS {
                 if *round_beats < CATCH_UP_SHORT_ROUND {
+                    // Matching progress implies at least one reply, so the ID is known.
                     let voters = self.voters().with(node);
-                    self.append_config(voters, effects);
+                    let ids = self.storage_ids().with(node, storage_id);
+                    self.append_config(voters, ids, effects);
                 } else {
                     self.abort_catch_up(effects);
                 }
@@ -1116,7 +1228,43 @@ impl Core {
             effects.push(Effect::Apply(entry.clone()));
         }
     }
+    /// docs/CLUSTER_IDENTITY.md §5: a reply from a voter whose storage ID is not
+    /// the one its configuration recorded counts for nothing, not even its term.
+    /// A node being caught up must keep the storage ID its first reply carried.
+    fn reply_counts(&mut self, message: &Envelope, effects: &mut Vec<Effect>) -> bool {
+        let from = message.from;
+        self.seen_storage[from as usize] = message.storage_id;
+        if self.voters().contains(from) && self.storage_ids().of(from) != message.storage_id {
+            self.stale_replies += 1;
+            return false;
+        }
+        if let Some(PendingChange {
+            phase: Phase::CatchingUp {
+                node, storage_id, ..
+            },
+            ..
+        }) = self.pending_change.as_mut()
+            && *node == from
+        {
+            if *storage_id == 0 {
+                *storage_id = message.storage_id;
+            } else if *storage_id != message.storage_id {
+                self.abort_catch_up(effects);
+                return false;
+            }
+        }
+        true
+    }
     fn message(&mut self, message: Envelope, effects: &mut Vec<Effect>) {
+        if matches!(
+            message.body,
+            Rpc::VoteResponse { .. }
+                | Rpc::AppendResponse { .. }
+                | Rpc::InstallSnapshotResponse { .. }
+        ) && !self.reply_counts(&message, effects)
+        {
+            return;
+        }
         let term = message.body.term();
         // §9.4 (dissertation §4.2.3): within the minimum election timeout of
         // hearing from a leader, a RequestVote neither updates our term nor
@@ -1274,6 +1422,7 @@ impl Core {
                 last_included_index,
                 last_included_term,
                 voters,
+                storage_ids,
                 total_len,
                 total_crc,
                 offset,
@@ -1348,6 +1497,9 @@ impl Core {
                 let snapshot = Snapshot {
                     base,
                     voters,
+                    storage_ids: Voters::from_bits(voters)
+                        .and_then(|voters| StorageIds::for_voters(voters, &storage_ids))
+                        .unwrap_or_default(),
                     data: received.data.into(),
                 };
                 if !snapshot.valid() {
@@ -1356,7 +1508,8 @@ impl Core {
                 // Figure 13 steps 6-8. Commit and apply jump to the snapshot; the
                 // reply below is executed only after the PersistSnapshot barrier.
                 self.state = adopt_snapshot(&self.state, base);
-                self.base_voters = Voters::from_bits(voters);
+                self.base_members =
+                    Voters::from_bits(voters).map(|voters| (voters, snapshot.storage_ids));
                 self.commit_index = last_included_index;
                 self.last_applied = last_included_index;
                 self.requested_snapshot = Some((snapshot, true));

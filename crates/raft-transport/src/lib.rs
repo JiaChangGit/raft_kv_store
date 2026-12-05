@@ -184,6 +184,8 @@ mod tests {
         let request = Envelope {
             version: 1,
             cluster_id: CLUSTER.into(),
+            cluster_uid: 7,
+            storage_id: 101,
             from: 1,
             to: 2,
             rpc_id: 77,
@@ -199,6 +201,8 @@ mod tests {
         let response = Envelope {
             version: 1,
             cluster_id: CLUSTER.into(),
+            cluster_uid: 7,
+            storage_id: 102,
             from: 2,
             to: 1,
             rpc_id: 77,

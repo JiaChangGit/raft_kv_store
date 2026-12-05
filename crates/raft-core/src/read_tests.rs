@@ -5,6 +5,8 @@ fn env(from: u8, to: u8, rpc_id: u64, body: Rpc) -> Envelope {
     Envelope {
         version: 1,
         cluster_id: CLUSTER.into(),
+        cluster_uid: 7,
+        storage_id: sid(from),
         from,
         to,
         rpc_id,
@@ -91,9 +93,10 @@ fn new_leader() -> (Core, Envelope, Envelope) {
         term: 1,
         command: Command::Config {
             voters: vec![1, 2, 3],
+            storage_ids: sids_of(&[1, 2, 3]),
         },
     };
-    let mut n = Core::new(1, DurableState::new(1, None, vec![three])).unwrap();
+    let mut n = test_core(1, DurableState::new(1, None, vec![three])).unwrap();
     let fx = n.step(Event::ElectionTimeout { generation: 0 });
     let vote = fx
         .iter()
@@ -135,7 +138,7 @@ fn settled_leader() -> Core {
 
 #[test]
 fn follower_rejects_reads() {
-    let mut n = Core::new(2, DurableState::default()).unwrap();
+    let mut n = test_core(2, DurableState::default()).unwrap();
     let fx = n.step(Event::Read { id: 9 });
     assert_eq!(failed(&fx), [(9, "NOT_LEADER")]);
 }
@@ -308,7 +311,7 @@ fn reads_never_write_durable_state() {
 /// step that receives it.
 #[test]
 fn a_single_voter_leader_answers_a_read_without_waiting() {
-    let mut n = Core::new(1, bootstrap_state(1)).unwrap();
+    let mut n = test_core(1, bootstrap_state(1, sid(1))).unwrap();
     let fx = n.step(Event::ElectionTimeout { generation: 0 });
     complete(&mut n, fx);
     assert_eq!(n.role, Role::Leader);

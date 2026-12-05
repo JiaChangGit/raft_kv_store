@@ -4,8 +4,8 @@
 //! recovery rules: docs/STORAGE_FORMAT_V2.md and docs/SNAPSHOT_COMPACTION.md.
 pub use raft_protocol::crc32c;
 use raft_protocol::{
-    CLUSTER, Delta, DurableState, LogBase, LogEntry, MAX_LOG_INDEX, MAX_SNAPSHOT, NodeId, Snapshot,
-    adopt_snapshot, valid_node,
+    CLUSTER, Delta, DurableState, LogBase, LogEntry, MAX_LOG_INDEX, MAX_NODE, MAX_SNAPSHOT, NodeId,
+    Snapshot, StorageIds, adopt_snapshot, valid_node,
 };
 use serde::{Deserialize, Serialize};
 use std::fs::{self, File, OpenOptions};
@@ -24,10 +24,16 @@ pub const HEADER_LEN: usize = 24;
 pub const MAX_RECORD_PAYLOAD: usize = 2 * 1024 * 1024;
 /// Preserved copies of removed tails kept under `torn/`.
 pub const MAX_TORN_COPIES: usize = 8;
-/// Fixed snapshot file header; the payload follows it.
-pub const SNAPSHOT_HEADER_LEN: usize = 64;
+/// Fixed snapshot file header; the payload follows it. Version 2 (S17) added
+/// the voters' storage IDs (docs/CLUSTER_IDENTITY.md §4).
+pub const SNAPSHOT_HEADER_LEN: usize = 128;
 const SNAPSHOT_MAGIC: &[u8; 4] = b"RFTS";
-const SNAPSHOT_VERSION: u16 = 1;
+const SNAPSHOT_VERSION: u16 = 2;
+/// Storage IDs of nodes 1..=7, eight bytes each; then reserved zeros; then the
+/// header checksum, which covers everything before it.
+const SNAPSHOT_STORAGE_IDS: usize = 60;
+const SNAPSHOT_RESERVED: std::ops::Range<usize> = 116..124;
+const SNAPSHOT_HEADER_CRC: usize = 124;
 const FILE_MAGIC: &[u8; 4] = b"RFTW";
 const RECORD_MAGIC: &[u8; 4] = b"RFTR";
 const TRANSACTION: u16 = 1;
@@ -40,6 +46,14 @@ struct Identity {
     cluster_id: String,
     node_id: NodeId,
     format_version: u16,
+    /// Created with the directory; recorded by the configuration that adds
+    /// this node (docs/CLUSTER_IDENTITY.md §4). Zero only in files written
+    /// before S17, which are refused.
+    #[serde(default)]
+    storage_id: u64,
+    /// Set once: by bootstrap, or from the first leader that contacts us.
+    #[serde(default)]
+    cluster_uid: Option<u64>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -110,6 +124,8 @@ pub struct Wal {
     poisoned: bool,
     fail_sync: bool,
     directory: PathBuf,
+    storage_id: u64,
+    cluster_uid: Option<u64>,
     last_sync_us: f64,
     /// Completed transaction writes, and entries copied or compared for them
     /// (docs/PERFORMANCE.md §6.4).
@@ -174,8 +190,12 @@ fn encode_snapshot(snapshot: &Snapshot) -> Vec<u8> {
     out[48..52].copy_from_slice(&snapshot.voters.to_le_bytes());
     out[52..56].copy_from_slice(&(snapshot.data.len() as u32).to_le_bytes());
     out[56..60].copy_from_slice(&snapshot.crc().to_le_bytes());
-    let checksum = crc32c(&out[..60]);
-    out[60..64].copy_from_slice(&checksum.to_le_bytes());
+    for node in 1..=MAX_NODE {
+        let at = SNAPSHOT_STORAGE_IDS + 8 * (node as usize - 1);
+        out[at..at + 8].copy_from_slice(&snapshot.storage_ids.of(node).to_le_bytes());
+    }
+    let checksum = crc32c(&out[..SNAPSHOT_HEADER_CRC]);
+    out[SNAPSHOT_HEADER_CRC..SNAPSHOT_HEADER_LEN].copy_from_slice(&checksum.to_le_bytes());
     out.extend_from_slice(&snapshot.data);
     out
 }
@@ -186,7 +206,7 @@ fn decode_snapshot(bytes: &[u8]) -> io::Result<Snapshot> {
     }
     let word = |at: usize| u32::from_le_bytes(bytes[at..at + 4].try_into().expect("four bytes"));
     let long = |at: usize| u64::from_le_bytes(bytes[at..at + 8].try_into().expect("eight bytes"));
-    if crc32c(&bytes[..60]) != word(60) {
+    if crc32c(&bytes[..SNAPSHOT_HEADER_CRC]) != word(SNAPSHOT_HEADER_CRC) {
         return Err(invalid("snapshot header checksum mismatch"));
     }
     let mut cluster = [0_u8; 24];
@@ -195,6 +215,7 @@ fn decode_snapshot(bytes: &[u8]) -> io::Result<Snapshot> {
         || bytes[4..6] != SNAPSHOT_VERSION.to_le_bytes()
         || bytes[6..8] != (SNAPSHOT_HEADER_LEN as u16).to_le_bytes()
         || bytes[8..32] != cluster
+        || bytes[SNAPSHOT_RESERVED].iter().any(|byte| *byte != 0)
     {
         return Err(invalid("not a snapshot of this cluster and version"));
     }
@@ -212,6 +233,13 @@ fn decode_snapshot(bytes: &[u8]) -> io::Result<Snapshot> {
             term: long(40),
         },
         voters: word(48),
+        storage_ids: StorageIds(std::array::from_fn(|node| {
+            if node == 0 {
+                0
+            } else {
+                long(SNAPSHOT_STORAGE_IDS + 8 * (node - 1))
+            }
+        })),
         data: data.into(),
     };
     if !snapshot.valid() {
@@ -533,7 +561,7 @@ fn preserve_torn_tail(directory: &Path, sequence: u64, tail: &[u8]) -> io::Resul
     sync_directory(&torn)
 }
 
-fn check_identity(path: &Path, node_id: NodeId) -> io::Result<()> {
+fn check_identity(path: &Path, node_id: NodeId) -> io::Result<Identity> {
     if fs::metadata(path)?.len() > 4096 {
         return Err(invalid("identity metadata too large"));
     }
@@ -550,22 +578,41 @@ fn check_identity(path: &Path, node_id: NodeId) -> io::Result<()> {
     {
         return Err(invalid("node, cluster or storage format identity mismatch"));
     }
-    Ok(())
+    if identity.storage_id == 0 || identity.cluster_uid == Some(0) {
+        return Err(invalid(
+            "node.meta has no storage ID or a zero cluster UID (written before S17?)",
+        ));
+    }
+    Ok(identity)
 }
 
-fn create_identity(directory: &Path, node_id: NodeId) -> io::Result<()> {
+/// A random non-zero 64-bit ID from the kernel (docs/CLUSTER_IDENTITY.md §4).
+pub fn fresh_id() -> io::Result<u64> {
+    loop {
+        let mut bytes = [0_u8; 8];
+        File::open("/dev/urandom")?.read_exact(&mut bytes)?;
+        let id = u64::from_le_bytes(bytes);
+        if id != 0 {
+            return Ok(id);
+        }
+    }
+}
+
+fn write_identity(directory: &Path, identity: &Identity, before_rename: &str) -> io::Result<()> {
+    let bytes = serde_json::to_vec(identity).map_err(io::Error::other)?;
+    write_atomically(directory, "node.meta", &bytes, before_rename)
+}
+
+fn create_identity(directory: &Path, node_id: NodeId) -> io::Result<Identity> {
     let identity = Identity {
         cluster_id: CLUSTER.into(),
         node_id,
         format_version: FORMAT_VERSION,
+        storage_id: fresh_id()?,
+        cluster_uid: None,
     };
-    let bytes = serde_json::to_vec(&identity).map_err(io::Error::other)?;
-    write_atomically(
-        directory,
-        "node.meta",
-        &bytes,
-        "init_before_rename_node.meta",
-    )
+    write_identity(directory, &identity, "init_before_rename_node.meta")?;
+    Ok(identity)
 }
 
 impl Wal {
@@ -589,8 +636,8 @@ impl Wal {
         if directory.join("snapshot").exists() && !metadata_path.exists() {
             return Err(invalid("snapshot exists without identity metadata"));
         }
-        // Left by an install interrupted before its rename; never data.
-        for leftover in ["snapshot.tmp", "raft.wal.tmp"] {
+        // Left by an install or identity update interrupted before its rename; never data.
+        for leftover in ["snapshot.tmp", "raft.wal.tmp", "node.meta.tmp"] {
             if metadata_path.exists() && directory.join(leftover).exists() {
                 fs::remove_file(directory.join(leftover))?;
             }
@@ -598,7 +645,7 @@ impl Wal {
         // First initialization writes the WAL, then the identity. Identity is
         // therefore the proof that initialization finished: with it, a missing
         // WAL is data loss; without it, only an untouched header is acceptable.
-        match (metadata_path.exists(), wal_path.exists()) {
+        let identity = match (metadata_path.exists(), wal_path.exists()) {
             (false, false) => {
                 write_atomically(
                     &directory,
@@ -607,7 +654,7 @@ impl Wal {
                     "init_before_rename_raft.wal",
                 )?;
                 failpoint("init_after_wal_before_identity");
-                create_identity(&directory, node_id)?;
+                create_identity(&directory, node_id)?
             }
             (false, true) => {
                 let untouched = fs::metadata(&wal_path)?.len() == FILE_HEADER_LEN as u64
@@ -615,7 +662,7 @@ impl Wal {
                 if !untouched {
                     return Err(invalid("WAL exists without identity metadata"));
                 }
-                create_identity(&directory, node_id)?;
+                create_identity(&directory, node_id)?
             }
             (true, false) => {
                 check_identity(&metadata_path, node_id)?;
@@ -626,7 +673,7 @@ impl Wal {
                 ));
             }
             (true, true) => check_identity(&metadata_path, node_id)?,
-        }
+        };
         let mut file = OpenOptions::new().read(true).write(true).open(&wal_path)?;
         if file.metadata()?.len() < FILE_HEADER_LEN as u64 {
             return Err(invalid("WAL is shorter than its file header"));
@@ -650,6 +697,8 @@ impl Wal {
             poisoned: false,
             fail_sync: false,
             directory,
+            storage_id: identity.storage_id,
+            cluster_uid: identity.cluster_uid,
             last_sync_us: 0.0,
             persists: 0,
             entries_copied: 0,
@@ -768,6 +817,37 @@ impl Wal {
         Ok(())
     }
 
+    /// This data directory's storage ID (docs/CLUSTER_IDENTITY.md §4).
+    pub fn storage_id(&self) -> u64 {
+        self.storage_id
+    }
+    pub fn cluster_uid(&self) -> Option<u64> {
+        self.cluster_uid
+    }
+    /// Record the cluster UID durably before anything depends on it. Setting
+    /// the value it already has does nothing; changing it is refused.
+    pub fn set_cluster_uid(&mut self, uid: u64) -> io::Result<()> {
+        match self.cluster_uid {
+            Some(known) if known == uid => return Ok(()),
+            Some(_) => return Err(invalid("this node already belongs to another cluster")),
+            None if uid == 0 => return Err(invalid("a cluster UID is never zero")),
+            None => {}
+        }
+        let identity = Identity {
+            cluster_id: CLUSTER.into(),
+            node_id: self.node_id,
+            format_version: FORMAT_VERSION,
+            storage_id: self.storage_id,
+            cluster_uid: Some(uid),
+        };
+        write_identity(
+            &self.directory,
+            &identity,
+            "cluster_before_rename_node.meta",
+        )?;
+        self.cluster_uid = Some(uid);
+        Ok(())
+    }
     pub fn snapshot(&self) -> Option<&Snapshot> {
         self.snapshot.as_ref()
     }

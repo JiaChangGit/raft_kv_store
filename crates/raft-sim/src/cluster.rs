@@ -19,6 +19,12 @@ pub const SLOTS: usize = 5;
 const MIN_ELECTION: u64 = 400;
 /// Virtual milliseconds the simulated administrator waits for an answer.
 const ADMIN_PATIENCE: u64 = 15_000;
+/// The cluster UID node 1 bootstraps; a repeated bootstrap gets the next ones.
+const FIRST_CLUSTER: u64 = 7_000_001;
+/// docs/CLUSTER_IDENTITY.md §8: wipes per seed, and how long a node stays in a
+/// second cluster before the operator repairs it.
+const MAX_WIPES: u64 = 2;
+const REPAIR_AFTER: u64 = 3_000;
 
 /// Stand-in state machine: the applied index and a CRC chained over every
 /// applied entry. Two nodes agree on it exactly when they applied the same
@@ -64,6 +70,9 @@ enum Scheduled {
     },
     Deliver(Envelope),
     Restart(usize),
+    /// An operator repairs a node that was bootstrapped into a second cluster:
+    /// wipe it again and restart it empty (docs/CLUSTER_IDENTITY.md §7).
+    Repair(usize),
     Heal,
     /// The administrator stops waiting for request `id` (§10).
     AdminTimeout {
@@ -107,7 +116,9 @@ fn voters_at(core: &Core, index: LogIndex) -> Option<Voters> {
 
 #[derive(Default)]
 pub struct Oracle {
-    votes: BTreeMap<(u8, u64), u8>,
+    /// Durable votes by (voter, storage ID, term): a wiped node is a new voter
+    /// (docs/CLUSTER_IDENTITY.md §8).
+    votes: BTreeMap<(u8, u64, u64), u8>,
     leaders: BTreeMap<u64, u8>,
     committed: BTreeMap<u64, (LogEntry, u64)>,
     applied: BTreeMap<u64, LogEntry>,
@@ -134,6 +145,13 @@ pub struct Oracle {
     pub one_message_snapshots: u64,
     /// Proposals of more than one write (docs/PERFORMANCE.md §10).
     pub multi_write_batches: u64,
+    /// S17: wiped nodes restarted empty, and those restarted as a second cluster.
+    pub wipes: u64,
+    pub rebootstraps: u64,
+    /// Messages dropped for another cluster UID (docs/CLUSTER_IDENTITY.md §5).
+    pub foreign_messages: u64,
+    /// Commits checked against the storage IDs of their configuration (I11).
+    pub commits_checked: u64,
 }
 impl Oracle {
     fn read_started(&mut self, id: u64) {
@@ -216,16 +234,22 @@ impl Oracle {
             return Ok(());
         }
         let term = core.state.term;
-        let Some((_, voters)) = core.configuration() else {
+        let Some((voters, ids)) = core.members() else {
             return Err(format!("leader without configuration node={}", core.id));
         };
+        // I11: only votes from the data directory the configuration recorded.
         let granted = self
             .votes
             .iter()
-            .filter(|((voter, at), candidate)| {
-                *at == term && **candidate == core.id && voters.contains(*voter)
+            .filter(|((voter, storage, at), candidate)| {
+                *at == term
+                    && **candidate == core.id
+                    && voters.contains(*voter)
+                    && ids.of(*voter) == *storage
             })
-            .fold(Voters::default(), |set, ((voter, _), _)| set.with(*voter));
+            .fold(Voters::default(), |set, ((voter, _, _), _)| {
+                set.with(*voter)
+            });
         if !voters.is_quorum(granted) {
             return Err(format!(
                 "leader node={} term={term} lacks a durable vote majority of {voters}",
@@ -256,13 +280,63 @@ impl Oracle {
         }
         Ok(())
     }
-    fn durable(&mut self, id: u8, state: &DurableState) -> Result<(), String> {
+    fn durable(&mut self, id: u8, storage: u64, state: &DurableState) -> Result<(), String> {
         if let Some(candidate) = state.voted_for
-            && let Some(old) = self.votes.insert((id, state.term), candidate)
+            && let Some(old) = self.votes.insert((id, storage, state.term), candidate)
             && old != candidate
         {
             return Err(format!("durable double vote node={id} term={}", state.term));
         }
+        Ok(())
+    }
+    /// I11 (docs/CLUSTER_IDENTITY.md §8): when a leader's commit index moves
+    /// during one event, the entry there is durable on a majority of the
+    /// configuration it had before or after that event (a configuration entry
+    /// may be appended right after the commit), counting only disks whose
+    /// storage ID is the one that configuration recorded. A snapshot at or past
+    /// the index counts: it holds only committed entries.
+    fn commit_by_current_storage(
+        &mut self,
+        leader: &Core,
+        configurations: [Option<(Voters, StorageIds)>; 2],
+        disks: &[MockDisk; SLOTS],
+        storage: &[u64; SLOTS],
+        retired: &[(usize, u64, DurableState)],
+    ) -> Result<(), String> {
+        let index = leader.commit_index;
+        let term = leader.state.term_at(index);
+        // The disk with the recorded storage ID: the current one, or the last
+        // durable state of a wiped one (an acknowledgement it sent before the
+        // wipe is real evidence; losing that copy later is the wipe's damage).
+        let disk = |i: usize, id: u64| {
+            if storage[i] == id {
+                Some(&disks[i].durable)
+            } else {
+                retired
+                    .iter()
+                    .find(|(node, old, _)| *node == i && *old == id)
+                    .map(|(_, _, state)| state)
+            }
+        };
+        let majority = |(voters, ids): (Voters, StorageIds)| {
+            let holders = voters
+                .ids()
+                .filter(|id| {
+                    disk(*id as usize - 1, ids.of(*id)).is_some_and(|disk| {
+                        disk.base().index >= index
+                            || (term.is_some() && disk.term_at(index) == term)
+                    })
+                })
+                .fold(Voters::default(), Voters::with);
+            voters.is_quorum(holders)
+        };
+        if !configurations.into_iter().flatten().any(majority) {
+            return Err(format!(
+                "I11 commit without a majority of current storage node={} index={index}",
+                leader.id
+            ));
+        }
+        self.commits_checked += 1;
         Ok(())
     }
     fn commit_observed(&mut self, entry: &LogEntry, term: u64) -> Result<(), String> {
@@ -334,11 +408,14 @@ impl Oracle {
         }
         Ok(())
     }
+    /// `online` is false for nodes outside the observed cluster (a second
+    /// cluster made by a repeated bootstrap), whose disks `observed` leaves out.
     fn checkpoint(
         &mut self,
         nodes: &[Core; SLOTS],
         disks: &[MockDisk; SLOTS],
         online: &[bool; SLOTS],
+        observed: &[bool; SLOTS],
     ) -> Result<(), String> {
         for (i, n) in nodes.iter().enumerate() {
             // I7: only applied entries may be compacted.
@@ -347,8 +424,8 @@ impl Oracle {
             }
         }
         // I3 is checked against independently stored durable logs, even for stopped nodes.
-        for a in 0..SLOTS {
-            for b in a + 1..SLOTS {
+        for a in (0..SLOTS).filter(|a| observed[*a]) {
+            for b in (a + 1..SLOTS).filter(|b| observed[*b]) {
                 // Compare the indexes both disks still hold; compacted prefixes are
                 // covered by the snapshot check (I6).
                 let (left_log, right_log) = (&disks[a].durable, &disks[b].durable);
@@ -425,6 +502,19 @@ pub struct Cluster {
     queue: Scheduler<Scheduled>,
     random: Random,
     incarnation: [u64; SLOTS],
+    /// docs/CLUSTER_IDENTITY.md §8: each disk's storage ID and each node's
+    /// cluster UID (stored with the disk). `outsider` marks a node bootstrapped
+    /// into a second cluster; the observer leaves it out until it is repaired.
+    pub storage: [u64; SLOTS],
+    pub cluster_uid: [Option<u64>; SLOTS],
+    pub outsider: [bool; SLOTS],
+    /// Set while a wiped node is down: restart it as a second cluster (true)
+    /// or empty (false).
+    wiped: [Option<bool>; SLOTS],
+    /// Each wiped disk's node, storage ID and last durable state (I11).
+    retired: Vec<(usize, u64, DurableState)>,
+    next_storage: u64,
+    next_cluster: u64,
     blocked: [[bool; SLOTS]; SLOTS],
     pub oracle: Oracle,
     pub trace: Vec<TraceRow>,
@@ -451,11 +541,14 @@ impl Cluster {
                 // Dissertation §4.4: node 1 bootstraps alone; the rest start empty
                 // and are added by the simulated administrator.
                 let state = if id == 1 {
-                    bootstrap_state(1)
+                    bootstrap_state(1, 101)
                 } else {
                     DurableState::default()
                 };
-                let mut core = Core::new(id, state).unwrap();
+                let mut core = Core::new(id, 100 + u64::from(id), state).unwrap();
+                if id == 1 {
+                    core.set_cluster_uid(FIRST_CLUSTER);
+                }
                 core.set_chunk_size(chunk);
                 core
             }),
@@ -464,6 +557,13 @@ impl Cluster {
             queue: Scheduler::default(),
             random: Random::new(seed),
             incarnation: [0; SLOTS],
+            storage: std::array::from_fn(|i| 101 + i as u64),
+            cluster_uid: std::array::from_fn(|i| (i == 0).then_some(FIRST_CLUSTER)),
+            outsider: [false; SLOTS],
+            wiped: [None; SLOTS],
+            retired: vec![],
+            next_storage: 1_000,
+            next_cluster: FIRST_CLUSTER + 1,
             blocked: [[false; SLOTS]; SLOTS],
             oracle: Oracle::default(),
             trace: vec![],
@@ -530,10 +630,55 @@ impl Cluster {
     pub fn heal(&mut self) {
         self.blocked = [[false; SLOTS]; SLOTS];
     }
+    /// docs/CLUSTER_IDENTITY.md §5, through the same function as the node program.
+    fn admitted(&mut self, node: usize, message: &Envelope) -> bool {
+        match admit(self.cluster_uid[node], message) {
+            Admission::Deliver => true,
+            Admission::Adopt(uid) => {
+                self.cluster_uid[node] = Some(uid);
+                self.nodes[node].set_cluster_uid(uid);
+                true
+            }
+            Admission::Drop => {
+                if self.cluster_uid[node].is_some() {
+                    self.oracle.foreign_messages += 1;
+                }
+                false
+            }
+        }
+    }
+    fn survives_a_wipe(&self) -> bool {
+        (0..SLOTS).any(|i| {
+            let n = &self.nodes[i];
+            self.online[i]
+                && !self.outsider[i]
+                && n.role == Role::Leader
+                && n.configuration()
+                    .is_some_and(|(index, voters)| voters.len() >= 3 && index <= n.commit_index)
+        })
+    }
+    /// Stop `node` and give it a new, empty data directory when it restarts;
+    /// `bootstrap` restarts it as a second cluster (docs/CLUSTER_IDENTITY.md §8).
+    fn wipe(&mut self, node: usize, bootstrap: bool) -> Result<(), String> {
+        self.crash(node, false)?;
+        self.wiped[node] = Some(bootstrap);
+        self.record(
+            node,
+            if bootstrap {
+                "wipe-and-bootstrap"
+            } else {
+                "wipe"
+            },
+        );
+        Ok(())
+    }
     fn crash(&mut self, node: usize, survives: bool) -> Result<(), String> {
         self.disks[node].crash(survives);
-        self.oracle
-            .durable(node as u8 + 1, &self.disks[node].durable)?;
+        self.oracle.durable(
+            node as u8 + 1,
+            self.storage[node],
+            &self.disks[node].durable,
+        )?;
         self.online[node] = false;
         self.incarnation[node] += 1;
         self.oracle.actual_applied[node] = 0;
@@ -563,6 +708,13 @@ impl Cluster {
                 break;
             }
             match effect {
+                Effect::Persist { barrier_id, delta } if self.outsider[node] => {
+                    // A second cluster is not observed (docs/CLUSTER_IDENTITY.md §8).
+                    self.disks[node].write_delta(&delta);
+                    self.disks[node].sync().map_err(str::to_owned)?;
+                    let completion = self.nodes[node].persisted(barrier_id);
+                    self.execute(node, completion, faults)?;
+                }
                 Effect::Persist { barrier_id, delta } => {
                     // The barrier is pending, so the core's state is exactly
                     // what this delta leads to.
@@ -589,8 +741,11 @@ impl Cluster {
                     if self.disks[node].durable.term < old_term {
                         return Err("durable term regression".into());
                     }
-                    self.oracle
-                        .durable(node as u8 + 1, &self.disks[node].durable)?;
+                    self.oracle.durable(
+                        node as u8 + 1,
+                        self.storage[node],
+                        &self.disks[node].durable,
+                    )?;
                     let completion = self.nodes[node].persisted(barrier_id);
                     self.execute(node, completion, faults)?;
                 }
@@ -665,7 +820,11 @@ impl Cluster {
                     snapshot,
                     restore,
                 } => {
-                    let model = self.oracle.snapshot(node, &snapshot)?;
+                    let model = if self.outsider[node] {
+                        Model::decode(&snapshot)?
+                    } else {
+                        self.oracle.snapshot(node, &snapshot)?
+                    };
                     // A follower's install is interrupted ten times as often as a
                     // local compaction: it is rarer, and it is the one that can
                     // carry a new term in the same barrier (lesson 11).
@@ -676,8 +835,11 @@ impl Cluster {
                         self.crash(node, false)?;
                         break;
                     }
-                    self.oracle
-                        .durable(node as u8 + 1, &self.disks[node].durable)?;
+                    self.oracle.durable(
+                        node as u8 + 1,
+                        self.storage[node],
+                        &self.disks[node].durable,
+                    )?;
                     if restore {
                         self.models[node] = model;
                         self.oracle.actual_applied[node] = model.index;
@@ -689,7 +851,9 @@ impl Cluster {
                     self.execute(node, completion, faults)?;
                 }
                 Effect::Apply(entry) => {
-                    self.oracle.apply(node, &self.nodes[node], &entry)?;
+                    if !self.outsider[node] {
+                        self.oracle.apply(node, &self.nodes[node], &entry)?;
+                    }
                     self.models[node].apply(&entry)?;
                 }
                 Effect::ResetElection { generation } => {
@@ -739,10 +903,15 @@ impl Cluster {
         let was_candidate = self.nodes[node].role == Role::Candidate;
         let old_term = self.nodes[node].state.term;
         let old_log = self.nodes[node].state.clone();
+        let (old_commit, old_members) = (self.nodes[node].commit_index, self.nodes[node].members());
         // I10 (docs/MEMBERSHIP.md §12): a node without configuration, or one
         // that knows it was removed, never becomes a candidate.
+        // S17: nor one listed with another storage ID (docs/CLUSTER_IDENTITY.md §5).
         let must_not_campaign = match self.nodes[node].configuration() {
             None => true,
+            Some(_) if !self.nodes[node].is_member() && self.nodes[node].voters_contain_self() => {
+                true
+            }
             Some((index, voters)) => {
                 !voters.contains(node as u8 + 1) && self.nodes[node].commit_index >= index
             }
@@ -766,7 +935,7 @@ impl Cluster {
             return Err(format!("I10 campaign without the right node={}", node + 1));
         }
         // Observe election before a crash-prone NoOp persist can hide the transition.
-        if !was_leader && self.nodes[node].role == Role::Leader {
+        if !was_leader && self.nodes[node].role == Role::Leader && !self.outsider[node] {
             self.oracle.leader_transition(&self.nodes[node])?;
         }
         if was_leader
@@ -777,6 +946,20 @@ impl Cluster {
             return Err(format!("I2 Leader Append-Only node={}", node + 1));
         }
         self.execute(node, effects, faults)?;
+        let n = &self.nodes[node];
+        if self.online[node]
+            && !self.outsider[node]
+            && n.role == Role::Leader
+            && n.commit_index > old_commit
+        {
+            self.oracle.commit_by_current_storage(
+                n,
+                [old_members, n.members()],
+                &self.disks,
+                &self.storage,
+                &self.retired,
+            )?;
+        }
         if was_leader && self.online[node] && self.nodes[node].role != Role::Leader {
             if self.nodes[node].state.term == old_term {
                 // Stepped down without a higher term: removed from its committed
@@ -821,7 +1004,9 @@ impl Cluster {
     /// I8 blind to a missing confirmation round (lesson 12).
     fn some_leader(&mut self) -> Option<usize> {
         let leaders: Vec<usize> = (0..SLOTS)
-            .filter(|i| self.online[*i] && self.nodes[*i].role == Role::Leader)
+            .filter(|i| {
+                self.online[*i] && !self.outsider[*i] && self.nodes[*i].role == Role::Leader
+            })
             .collect();
         if leaders.is_empty() {
             return None;
@@ -836,8 +1021,11 @@ impl Cluster {
     /// An online node that believes it is leader although another online node
     /// leads a higher term: the one with the lowest term, if there is any.
     fn deposed_leader(&self) -> Option<usize> {
-        let leaders =
-            || (0..SLOTS).filter(|i| self.online[*i] && self.nodes[*i].role == Role::Leader);
+        let leaders = || {
+            (0..SLOTS).filter(|i| {
+                self.online[*i] && !self.outsider[*i] && self.nodes[*i].role == Role::Leader
+            })
+        };
         let newest = leaders().map(|i| self.nodes[i].state.term).max()?;
         leaders()
             .filter(|i| self.nodes[*i].state.term < newest)
@@ -861,7 +1049,12 @@ impl Cluster {
         let absent: Vec<NodeId> = (1..=SLOTS as u8)
             .filter(|id| !voters.contains(*id))
             .collect();
-        let change = if !voters.contains(2) {
+        // An operator removes a member whose data directory was replaced first,
+        // then adds it back (docs/CLUSTER_IDENTITY.md §7).
+        let stale = self.nodes[node].stale_members();
+        let change = if let Some(replaced) = stale.ids().next() {
+            Change::Remove(replaced)
+        } else if !voters.contains(2) {
             Change::Add(2)
         } else if !voters.contains(3) {
             Change::Add(3)
@@ -897,7 +1090,7 @@ impl Cluster {
             Scheduled::Deliver(message) => {
                 let a = (message.from - 1) as usize;
                 let b = (message.to - 1) as usize;
-                if self.online[b] && !self.blocked[a][b] {
+                if self.online[b] && !self.blocked[a][b] && self.admitted(b, &message) {
                     if matches!(
                         message.body,
                         Rpc::InstallSnapshot {
@@ -912,19 +1105,44 @@ impl Cluster {
                 }
             }
             Scheduled::Restart(node) if !self.online[node] => {
+                if let Some(bootstrap) = self.wiped[node].take() {
+                    // A new, empty data directory (docs/CLUSTER_IDENTITY.md §8).
+                    let old = std::mem::take(&mut self.disks[node]);
+                    self.retired.push((node, self.storage[node], old.durable));
+                    self.next_storage += 1;
+                    self.storage[node] = self.next_storage;
+                    self.cluster_uid[node] = None;
+                    self.outsider[node] = bootstrap;
+                    if bootstrap {
+                        let id = node as u8 + 1;
+                        self.disks[node].write(bootstrap_state(id, self.storage[node]));
+                        self.disks[node].sync().map_err(str::to_owned)?;
+                        self.next_cluster += 1;
+                        self.cluster_uid[node] = Some(self.next_cluster);
+                        self.queue.schedule(REPAIR_AFTER, Scheduled::Repair(node));
+                    }
+                }
                 let state = self.disks[node].recover()?;
                 let snapshot = self.disks[node].snapshot.clone();
                 self.models[node] = match &snapshot {
+                    Some(snapshot) if self.outsider[node] => Model::decode(snapshot)?,
                     Some(snapshot) => self.oracle.snapshot(node, snapshot)?,
                     None => Model::default(),
                 };
                 self.oracle.actual_applied[node] = state.base().index;
-                self.nodes[node] = Core::restore(node as u8 + 1, state, snapshot)?;
+                self.nodes[node] =
+                    Core::restore(node as u8 + 1, self.storage[node], state, snapshot)?;
+                if let Some(uid) = self.cluster_uid[node] {
+                    self.nodes[node].set_cluster_uid(uid);
+                }
                 self.nodes[node].set_chunk_size(self.chunk);
                 self.online[node] = true;
                 let duration = MIN_ELECTION + self.random.next_u64() % 401;
                 self.timer(node, duration, Event::ElectionTimeout { generation: 0 });
                 self.record(node, "restart");
+            }
+            Scheduled::Repair(node) if self.online[node] && self.outsider[node] => {
+                self.wipe(node, false)?;
             }
             Scheduled::Heal => self.heal(),
             Scheduled::AdminTimeout { id } => {
@@ -954,6 +1172,23 @@ impl Cluster {
                 let side = std::array::from_fn(|_| self.random.next_u64().is_multiple_of(2));
                 self.partition(side);
                 self.queue.schedule(700, Scheduled::Heal);
+            }
+            // S17 operator errors, one at a time and at most MAX_WIPES per seed.
+            // Only while a leader has a committed configuration of three or more:
+            // wiping the last copy of a cluster loses it, which no check can help.
+            if roll == 2
+                && self.oracle.wipes < MAX_WIPES
+                && !self.outsider.contains(&true)
+                && !self.wiped.iter().any(Option::is_some)
+                && self.survives_a_wipe()
+            {
+                let node = (self.random.next_u64() % SLOTS as u64) as usize;
+                let bootstrap = self.random.next_u64().is_multiple_of(3);
+                if self.online[node] {
+                    self.oracle.wipes += 1;
+                    self.oracle.rebootstraps += u64::from(bootstrap);
+                    self.wipe(node, bootstrap)?;
+                }
             }
         }
         if self.random.next_u64().is_multiple_of(150) {
@@ -1030,8 +1265,10 @@ impl Cluster {
             self.oracle.read_started(id);
             self.event(node, Event::Read { id }, faults)?;
         }
+        let observed: [bool; SLOTS] = std::array::from_fn(|i| !self.outsider[i]);
+        let online: [bool; SLOTS] = std::array::from_fn(|i| self.online[i] && observed[i]);
         self.oracle
-            .checkpoint(&self.nodes, &self.disks, &self.online)?;
+            .checkpoint(&self.nodes, &self.disks, &online, &observed)?;
         Ok(true)
     }
     pub fn run(&mut self, events: u64, faults: bool) -> Result<(), String> {
@@ -1087,6 +1324,13 @@ pub struct Campaign {
     pub one_message_snapshots: u64,
     /// Proposals of more than one write (S5).
     pub multi_write_batches: u64,
+    /// S17: wipes, of which restarted as a second cluster; messages dropped for
+    /// another cluster UID; replies dropped from replaced voters; commits checked (I11).
+    pub wipes: u64,
+    pub rebootstraps: u64,
+    pub foreign_messages: u64,
+    pub stale_replies: u64,
+    pub commits_checked: u64,
 }
 pub fn run_campaign(seeds: u64, events: u64) -> Campaign {
     let mut report = Campaign {
@@ -1106,7 +1350,8 @@ pub fn run_campaign(seeds: u64, events: u64) -> Campaign {
             "I7 Compaction Only Covers Applied Entries",
             "I8 Read Freshness",
             "I9 Membership Change Rule",
-            "I10 No Campaign Without Configuration Or After Known Removal",
+            "I10 No Campaign Without Configuration, After Known Removal Or With Another Storage ID",
+            "I11 Votes And Commits Count Only The Storage IDs The Configuration Recorded",
         ],
         elections: 0,
         applies: 0,
@@ -1123,6 +1368,11 @@ pub fn run_campaign(seeds: u64, events: u64) -> Campaign {
         stale_leader_requests: 0,
         one_message_snapshots: 0,
         multi_write_batches: 0,
+        wipes: 0,
+        rebootstraps: 0,
+        foreign_messages: 0,
+        stale_replies: 0,
+        commits_checked: 0,
     };
     for seed in 0..seeds {
         let mut cluster = Cluster::new(seed);
@@ -1154,6 +1404,11 @@ pub fn run_campaign(seeds: u64, events: u64) -> Campaign {
         report.stale_leader_requests += oracle.stale_leader_requests;
         report.one_message_snapshots += oracle.one_message_snapshots;
         report.multi_write_batches += oracle.multi_write_batches;
+        report.wipes += oracle.wipes;
+        report.rebootstraps += oracle.rebootstraps;
+        report.foreign_messages += oracle.foreign_messages;
+        report.commits_checked += oracle.commits_checked;
+        report.stale_replies += cluster.nodes.iter().map(|n| n.stale_replies).sum::<u64>();
         for (size, count) in oracle.configuration_sizes.iter().enumerate() {
             report.configuration_sizes[size] += count;
         }

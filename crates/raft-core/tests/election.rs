@@ -1,11 +1,27 @@
 use raft_core::*;
 use raft_protocol::*;
+
+/// Node n has the storage ID 100 + n, as in the unit tests.
+fn sid(id: NodeId) -> u64 {
+    100 + u64::from(id)
+}
+fn sids_of(voters: &[NodeId]) -> Vec<u64> {
+    voters.iter().map(|id| sid(*id)).collect()
+}
+/// A core that already knows its cluster (UID 7), as the node program sets it.
+fn test_core(id: NodeId, state: DurableState) -> Result<Core, String> {
+    let mut core = Core::new(id, sid(id), state)?;
+    core.set_cluster_uid(7);
+    Ok(core)
+}
 use std::collections::{BTreeMap, VecDeque};
 
 fn envelope(from: u8, to: u8, rpc_id: u64, body: Rpc) -> Envelope {
     Envelope {
         version: 1,
         cluster_id: CLUSTER.into(),
+        cluster_uid: 7,
+        storage_id: sid(from),
         from,
         to,
         rpc_id,
@@ -23,6 +39,7 @@ fn three_nodes() -> DurableState {
             term: 1,
             command: Command::Config {
                 voters: vec![1, 2, 3],
+                storage_ids: sids_of(&[1, 2, 3]),
             },
         }],
     )
@@ -52,7 +69,7 @@ fn single_leader_per_term() {
         };
         let mut nodes: Vec<_> = [1, 2, 3]
             .into_iter()
-            .map(|id| Core::new(id, three_nodes()).unwrap())
+            .map(|id| test_core(id, three_nodes()).unwrap())
             .collect();
         let mut messages = VecDeque::new();
         for offset in 0..3 {
@@ -101,7 +118,7 @@ fn stale_candidate_rejected() {
             command: Command::NoOp,
         }],
     );
-    let mut n = Core::new(1, state).unwrap();
+    let mut n = test_core(1, state).unwrap();
     let fx = n.step(Event::Message(envelope(
         2,
         1,
@@ -152,7 +169,7 @@ fn stale_candidate_rejected() {
 }
 #[test]
 fn vote_persist_intent_before_reply() {
-    let mut n = Core::new(1, three_nodes()).unwrap();
+    let mut n = test_core(1, three_nodes()).unwrap();
     let fx = n.step(Event::ElectionTimeout { generation: 0 });
     let barrier = match fx.first().unwrap() {
         Effect::Persist { barrier_id, delta } => {
@@ -183,7 +200,7 @@ fn vote_persist_intent_before_reply() {
     n.storage_failed();
     assert!(n.persisted(barrier).is_empty());
     assert!(n.failed());
-    let mut follower = Core::new(2, DurableState::default()).unwrap();
+    let mut follower = test_core(2, DurableState::default()).unwrap();
     let fx = follower.step(Event::Message(envelope(
         1,
         2,

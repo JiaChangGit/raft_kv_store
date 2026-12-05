@@ -4,7 +4,7 @@
 //! With `newer-term` it instead installs what a follower gets from a leader of
 //! term 4 in a single message: a snapshot at index 5 of term 4, with the term
 //! raised in the same install (lesson 11).
-use raft_protocol::{Command, LogBase, LogEntry, Snapshot, Voters, adopt_snapshot};
+use raft_protocol::{Command, LogBase, LogEntry, Snapshot, StorageIds, Voters, adopt_snapshot};
 use raft_storage::Wal;
 use std::io::Write;
 
@@ -35,6 +35,7 @@ fn main() -> std::io::Result<()> {
         let snapshot = Snapshot::new(
             LogBase { index: 5, term: 4 },
             voters,
+            StorageIds::for_voters(voters, &[101, 102, 103]).expect("three IDs"),
             b"state-at-5".to_vec(),
         );
         // What raft-core does on such an InstallSnapshot: a higher term clears
@@ -47,6 +48,7 @@ fn main() -> std::io::Result<()> {
         let snapshot = Snapshot::new(
             LogBase { index: 2, term: 1 },
             voters,
+            StorageIds::for_voters(voters, &[101, 102, 103]).expect("three IDs"),
             b"state-at-2".to_vec(),
         );
         wal.install(&adopt_snapshot(&state, snapshot.base), &snapshot)?;

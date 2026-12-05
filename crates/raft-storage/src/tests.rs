@@ -9,6 +9,12 @@ use std::sync::atomic::{AtomicU64, Ordering};
 static NEXT: AtomicU64 = AtomicU64::new(0);
 /// A real WAL and identity written by the format 1 implementation on 2026-11-10.
 const V1_META: &[u8] = include_bytes!("../tests/fixtures/v1/node.meta");
+/// Node n has the storage ID 100 + n, as in the core tests.
+fn ids_of(voters: Voters) -> StorageIds {
+    voters.ids().fold(StorageIds::default(), |ids, id| {
+        ids.with(id, 100 + u64::from(id))
+    })
+}
 const V1_WAL: &[u8] = include_bytes!("../tests/fixtures/v1/raft.wal");
 
 struct TestDir(PathBuf);
@@ -140,11 +146,16 @@ fn new_directory_layout_and_file_header() {
         assert_eq!(fs::metadata(dir.wal()).unwrap().len(), 80);
         wal.save(&state(7, Some(3))).unwrap();
     }
-    let identity: serde_json::Value =
+    let mut identity: serde_json::Value =
         serde_json::from_slice(&fs::read(dir.meta()).unwrap()).unwrap();
+    // S17: a random storage ID; no cluster UID until bootstrap or a leader sets it.
+    let storage_id = identity["storage_id"].as_u64().expect("a storage ID");
+    assert_ne!(storage_id, 0);
+    identity["storage_id"] = 0.into();
     assert_eq!(
         identity,
-        serde_json::json!({"cluster_id": "raft-kv-v1", "node_id": 1, "format_version": 2})
+        serde_json::json!({"cluster_id": "raft-kv-v1", "node_id": 1, "format_version": 2,
+            "storage_id": 0, "cluster_uid": null})
     );
     assert_eq!(dir.names(""), ["node.lock", "node.meta", "raft.wal"]);
 
@@ -442,7 +453,7 @@ fn uncommitted_suffix_not_applied_after_recovery() {
         wal.save(&persistent).unwrap();
     }
     let recovered = Wal::open(&dir.0, 1).unwrap();
-    let core = Core::new(1, recovered.state().clone()).unwrap();
+    let core = Core::new(1, 101, recovered.state().clone()).unwrap();
     let kv = StateMachine::default();
     assert_eq!(core.state.last_index(), 1);
     assert_eq!(core.commit_index, 0);
@@ -817,7 +828,12 @@ fn boundary_truncation_is_documented_as_undetected() {
 
 fn snap(index: u64, term: u64, text: &str) -> Snapshot {
     let voters = Voters::from_ids(&[1, 2, 3]).unwrap();
-    Snapshot::new(LogBase { index, term }, voters, text.as_bytes().to_vec())
+    Snapshot::new(
+        LogBase { index, term },
+        voters,
+        ids_of(voters),
+        text.as_bytes().to_vec(),
+    )
 }
 
 /// Five entries in term 2, then a snapshot covering the first three.
@@ -842,8 +858,8 @@ fn snapshot_file_layout_is_pinned() {
     let (_, snapshot) = installed(&dir);
     let bytes = fs::read(dir.0.join("snapshot")).unwrap();
     assert_eq!(&bytes[0..4], b"RFTS");
-    assert_eq!(bytes[4..6], [1, 0], "snapshot format version");
-    assert_eq!(bytes[6..8], [64, 0], "header length");
+    assert_eq!(bytes[4..6], [2, 0], "snapshot format version (2 since S17)");
+    assert_eq!(bytes[6..8], [128, 0], "header length");
     assert_eq!(&bytes[8..18], b"raft-kv-v1");
     assert!(bytes[18..32].iter().all(|byte| *byte == 0));
     assert_eq!(bytes[32..40], 3_u64.to_le_bytes(), "last included index");
@@ -851,8 +867,25 @@ fn snapshot_file_layout_is_pinned() {
     assert_eq!(bytes[48..52], 0b1110_u32.to_le_bytes(), "voters 1, 2, 3");
     assert_eq!(bytes[52..56], 10_u32.to_le_bytes(), "payload length");
     assert_eq!(bytes[56..60], crc32c(b"state-at-3").to_le_bytes());
-    assert_eq!(bytes[60..64], crc32c(&bytes[..60]).to_le_bytes());
-    assert_eq!(&bytes[64..], b"state-at-3");
+    for (node, id) in [
+        (1, 101_u64),
+        (2, 102),
+        (3, 103),
+        (4, 0),
+        (5, 0),
+        (6, 0),
+        (7, 0),
+    ] {
+        let at = 60 + 8 * (node - 1);
+        assert_eq!(
+            bytes[at..at + 8],
+            id.to_le_bytes(),
+            "storage ID of node {node}"
+        );
+    }
+    assert!(bytes[116..124].iter().all(|byte| *byte == 0), "reserved");
+    assert_eq!(bytes[124..128], crc32c(&bytes[..124]).to_le_bytes());
+    assert_eq!(&bytes[128..], b"state-at-3");
     assert_eq!(decode_snapshot(&bytes).unwrap(), snapshot);
 
     // The WAL now starts after the snapshot and holds entries 4 and 5.
@@ -886,10 +919,10 @@ fn install_then_reopen_keeps_base_suffix_and_sequence() {
             "one record carries entries 4 and 5"
         );
         assert!(
-            Core::new(1, wal.state().clone()).is_err(),
+            Core::new(1, 101, wal.state().clone()).is_err(),
             "a compacted log cannot start without its snapshot"
         );
-        let core = Core::restore(1, wal.state().clone(), wal.snapshot().cloned()).unwrap();
+        let core = Core::restore(1, 101, wal.state().clone(), wal.snapshot().cloned()).unwrap();
         assert_eq!((core.commit_index, core.last_applied), (3, 3));
         let mut later = next.clone();
         later.term = 3;
@@ -1243,6 +1276,7 @@ fn configuration_entries_and_snapshot_voters_survive_reopen() {
         term: 2,
         command: Command::Config {
             voters: ids.to_vec(),
+            storage_ids: ids.iter().map(|id| 100 + u64::from(*id)).collect(),
         },
     };
     let mut log = state(2, Some(1));
@@ -1262,7 +1296,12 @@ fn configuration_entries_and_snapshot_voters_survive_reopen() {
     drop(wal);
     // A snapshot through index 3 records {1, 5}, the configuration there.
     let voters = Voters::from_ids(&[1, 5]).unwrap();
-    let snapshot = Snapshot::new(LogBase { index: 3, term: 2 }, voters, b"at-3".to_vec());
+    let snapshot = Snapshot::new(
+        LogBase { index: 3, term: 2 },
+        voters,
+        ids_of(voters),
+        b"at-3".to_vec(),
+    );
     let mut wal = Wal::open(&dir.0, 1).unwrap();
     wal.install(&adopt_snapshot(&log, snapshot.base), &snapshot)
         .unwrap();
@@ -1274,7 +1313,7 @@ fn configuration_entries_and_snapshot_voters_survive_reopen() {
         None,
         "only in the snapshot now"
     );
-    let core = Core::restore(1, wal.state().clone(), wal.snapshot().cloned()).unwrap();
+    let core = Core::restore(1, 101, wal.state().clone(), wal.snapshot().cloned()).unwrap();
     assert_eq!(core.configuration(), Some((3, voters)));
 }
 
@@ -1331,6 +1370,7 @@ fn the_wal_bytes_match_a_file_written_before_s5() {
                 term: 1,
                 command: Command::Config {
                     voters: vec![1, 2, 3],
+                    storage_ids: vec![101, 102, 103],
                 },
             });
             s.push(LogEntry {
@@ -1391,10 +1431,41 @@ fn the_wal_bytes_match_a_file_written_before_s5() {
     }
     assert_eq!(wal.state(), &state);
     let written = fs::read(dir.wal()).unwrap();
-    let golden: &[u8] = include_bytes!("../testdata/pre-s5-steps.wal");
+    let golden = with_storage_ids(include_bytes!("../testdata/pre-s5-steps.wal"));
     assert_eq!(written.len(), golden.len(), "WAL length");
-    let first_difference = written.iter().zip(golden).position(|(a, b)| a != b);
+    let first_difference = written.iter().zip(&golden).position(|(a, b)| a != b);
     assert_eq!(first_difference, None, "first byte that differs");
+}
+
+/// S17 added `storage_ids` to configuration entries (docs/CLUSTER_IDENTITY.md
+/// §4). The pre-S5 file predates that, so its one configuration record is
+/// rewritten the way S17 writes it; every other byte must still match.
+fn with_storage_ids(golden: &[u8]) -> Vec<u8> {
+    let old: &[u8] = br#""Config":{"voters":[1,2,3]}"#;
+    let new: &[u8] = br#""Config":{"voters":[1,2,3],"storage_ids":[101,102,103]}"#;
+    let mut out = golden[..FILE_HEADER_LEN].to_vec();
+    let (mut at, mut rewritten) = (FILE_HEADER_LEN, 0);
+    while at < golden.len() {
+        let length = u32::from_le_bytes(golden[at + 8..at + 12].try_into().unwrap()) as usize;
+        let sequence = u64::from_le_bytes(golden[at + 12..at + 20].try_into().unwrap());
+        let end = at + HEADER_LEN + length + 4;
+        let payload = &golden[at + HEADER_LEN..at + HEADER_LEN + length];
+        match payload.windows(old.len()).position(|window| window == old) {
+            Some(i) => {
+                let payload = [&payload[..i], new, &payload[i + old.len()..]].concat();
+                let mut record = record_header(sequence, payload.len()).to_vec();
+                record.extend_from_slice(&payload);
+                let checksum = crc32c(&record);
+                record.extend_from_slice(&checksum.to_le_bytes());
+                out.extend_from_slice(&record);
+                rewritten += 1;
+            }
+            None => out.extend_from_slice(&golden[at..end]),
+        }
+        at = end;
+    }
+    assert_eq!(rewritten, 1, "exactly one configuration record");
+    out
 }
 
 /// G6: `save_delta` writes exactly the bytes `save` writes for the same change.
@@ -1642,13 +1713,17 @@ fn a_resealed_snapshot_header_with_bad_fields_is_refused() {
         ("no voters", 48usize, 4usize, 0u8),
         ("another cluster", 8, 1, b'X'),
         ("term 0", 40, 8, 0),
+        // S17 (docs/CLUSTER_IDENTITY.md §4): IDs must match the voters exactly.
+        ("a voter without a storage ID", 68, 8, 0),
+        ("a non-voter with a storage ID", 84, 1, 9),
+        ("reserved bytes in use", 116, 1, 1),
     ] {
         let dir = TestDir::new();
         let (_, snapshot) = installed(&dir);
         let mut bytes = encode_snapshot(&snapshot);
         bytes[at..at + len].fill(value);
-        let crc = crc32c(&bytes[..60]);
-        bytes[60..64].copy_from_slice(&crc.to_le_bytes());
+        let crc = crc32c(&bytes[..124]);
+        bytes[124..128].copy_from_slice(&crc.to_le_bytes());
         fs::write(dir.0.join("snapshot"), &bytes).unwrap();
         assert!(Wal::open(&dir.0, 1).is_err(), "{what}");
     }
@@ -1722,7 +1797,12 @@ fn a_snapshot_beyond_the_index_limit_is_refused() {
     wal.save(&state(1, None)).unwrap();
     for index in [MAX_LOG_INDEX + 1, u64::MAX] {
         let base = LogBase { index, term: 1 };
-        let snapshot = Snapshot::new(base, Voters::from_ids(&[1, 2, 3]).unwrap(), b"x".to_vec());
+        let snapshot = Snapshot::new(
+            base,
+            Voters::from_ids(&[1, 2, 3]).unwrap(),
+            ids_of(Voters::from_ids(&[1, 2, 3]).unwrap()),
+            b"x".to_vec(),
+        );
         assert!(!snapshot.valid(), "{index}");
         let next = DurableState::with_base(1, None, base, vec![]);
         assert!(wal.install(&next, &snapshot).is_err(), "{index}");
@@ -1753,4 +1833,58 @@ fn opens_racing_to_create_the_same_parent_all_succeed() {
             worker.join().unwrap().unwrap();
         }
     }
+}
+
+/// docs/CLUSTER_IDENTITY.md §4: a directory gets its storage ID once, and the
+/// cluster UID is written once and survives reopening; changing it is refused.
+#[test]
+fn the_storage_id_is_kept_and_the_cluster_uid_is_set_once() {
+    let dir = TestDir::new();
+    let storage_id = {
+        let mut wal = Wal::open(&dir.0, 1).unwrap();
+        assert_eq!(wal.cluster_uid(), None);
+        assert!(wal.set_cluster_uid(0).is_err(), "never zero");
+        wal.set_cluster_uid(77).unwrap();
+        wal.set_cluster_uid(77).unwrap();
+        assert!(wal.set_cluster_uid(78).is_err(), "another cluster");
+        wal.storage_id()
+    };
+    let wal = Wal::open(&dir.0, 1).unwrap();
+    assert_eq!(
+        (wal.storage_id(), wal.cluster_uid()),
+        (storage_id, Some(77))
+    );
+    drop(wal);
+    // A wiped directory is a new one: another storage ID, no cluster.
+    let other = TestDir::new();
+    let fresh = Wal::open(&other.0, 1).unwrap();
+    assert_ne!(fresh.storage_id(), storage_id);
+    assert_eq!(fresh.cluster_uid(), None);
+}
+
+/// node.meta written before S17 has no storage ID; it is refused, not repaired.
+#[test]
+fn an_identity_without_a_storage_id_is_refused() {
+    let dir = TestDir::new();
+    drop(Wal::open(&dir.0, 1).unwrap());
+    let before = br#"{"cluster_id":"raft-kv-v1","node_id":1,"format_version":2}"#;
+    fs::write(dir.meta(), before).unwrap();
+    let error = Wal::open(&dir.0, 1).err().expect("refused").to_string();
+    assert!(error.contains("storage ID"), "{error}");
+    assert_eq!(fs::read(dir.meta()).unwrap(), before);
+    let zero = br#"{"cluster_id":"raft-kv-v1","node_id":1,"format_version":2,"storage_id":5,"cluster_uid":0}"#;
+    fs::write(dir.meta(), zero).unwrap();
+    assert!(Wal::open(&dir.0, 1).is_err(), "a zero cluster UID");
+}
+
+/// An update of node.meta interrupted before its rename leaves the old file
+/// and a temporary one; reopening keeps the old identity and removes the rest.
+#[test]
+fn an_interrupted_cluster_uid_write_keeps_the_old_identity() {
+    let dir = TestDir::new();
+    let storage_id = Wal::open(&dir.0, 1).unwrap().storage_id();
+    fs::write(dir.0.join("node.meta.tmp"), b"{\"cluster_uid\"").unwrap();
+    let wal = Wal::open(&dir.0, 1).unwrap();
+    assert_eq!((wal.storage_id(), wal.cluster_uid()), (storage_id, None));
+    assert!(!dir.0.join("node.meta.tmp").exists());
 }
