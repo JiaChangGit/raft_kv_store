@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Independent bounded sequential KV/session oracle; UNKNOWN is never a failed PUT."""
+"""Linearizability checker for KV histories (docs/LONG_RUN_CHECKS.md section 3); UNKNOWN is never a failed PUT."""
 import argparse
 import json
 import math
@@ -33,10 +33,11 @@ def apply(model,sessions,operation):
     table[client]=(sequence,command,value)
     return kv,table,("OK",value)
 
-def check(history,max_states=200000):
+UNCERTAIN={"TIMEOUT_UNKNOWN","STORAGE_ERROR"}
+
+def validate(history):
     if not isinstance(history,list): raise ValueError("history must be a list")
     allowed={"OK","REQUEST_ID_REUSE","INVALID_ARGUMENT","TIMEOUT_UNKNOWN","STORAGE_ERROR","NOT_LEADER"}
-    uncertain={"TIMEOUT_UNKNOWN","STORAGE_ERROR"}
     for h in history:
         if not isinstance(h,dict): raise ValueError("history operation must be an object")
         if not isinstance(h.get("status"),str) or h["status"] not in allowed:
@@ -56,47 +57,139 @@ def check(history,max_states=200000):
         if name not in {"Put","Get","Delete"} or not isinstance(body,dict) or set(body)!=expected or any(not isinstance(v,str) for v in body.values()):
             raise ValueError("invalid operation body")
         if h.get("result") is not None and not isinstance(h["result"],str): raise ValueError("invalid result")
+
+def components(operations):
+    """Group operations that can affect each other (docs/LONG_RUN_CHECKS.md section 3).
+
+    A write changes its key and its client's session; a read only reads its key.
+    Keys written by one client therefore share a group with that client's session.
+    """
+    parent={}
+    def find(x):
+        parent.setdefault(x,x)
+        while parent[x]!=x:
+            parent[x]=parent[parent[x]]
+            x=parent[x]
+        return x
+    for h in operations:
+        name,body=next(iter(h["operation"].items()))
+        key=find(("key",body["key"]))
+        if name!="Get":
+            parent[key]=find(("client",h["client_id"]))
+    groups={}
+    for h in operations:
+        body=next(iter(h["operation"].values()))
+        groups.setdefault(find(("key",body["key"])),[]).append(h)
+    return list(groups.values())
+
+class _Event:
+    __slots__=("op","call","prev","next","match")
+    def __init__(self,op,call):
+        self.op,self.call,self.prev,self.next,self.match=op,call,None,None,None
+
+def _search(operations,budget,cache_limit):
+    """WGL with Lowe's memo for one group: True, False, or None when the budget ran out.
+
+    Operations are numbered by invocation time; an uncertain one has no return
+    event, so it may be placed any time after its call, or never.
+    """
+    events=[]
+    for i,h in enumerate(operations):
+        events.append((h["invocation_time"],0,i))
+        if h["status"] not in UNCERTAIN:
+            events.append((h["response_time"],1,i))
+    # Equal times overlap, so a call sorts before a return at the same time.
+    events.sort()
+    head=_Event(None,True)
+    calls=[None]*len(operations)
+    last=head
+    for _,kind,i in events:
+        node=_Event(i,kind==0)
+        if kind==0: calls[i]=node
+        else: calls[i].match=node
+        node.prev,last.next=last,node
+        last=node
+    def lift(call):
+        call.prev.next=call.next
+        if call.next: call.next.prev=call.prev
+        ret=call.match
+        if ret:
+            ret.prev.next=ret.next
+            if ret.next: ret.next.prev=ret.prev
+    def unlift(call):
+        ret=call.match
+        if ret:
+            ret.prev.next=ret
+            if ret.next: ret.next.prev=ret
+        call.prev.next=call
+        if call.next: call.next.prev=call
+    definite=sum(h["status"] not in UNCERTAIN for h in operations)
+    # The linearized set is every operation below `low` plus the few in `ahead`.
+    low,ahead=0,frozenset()
+    kv,sessions={},{}
+    stack=[]
+    seen=set()
+    entry=head.next
+    while definite:
+        if entry is None:
+            # A definite operation's return event stays listed until it is placed.
+            raise AssertionError("ran past every event with operations left")
+        if entry.call:
+            h=operations[entry.op]
+            budget[0]-=1
+            if budget[0]<0:
+                return None
+            next_kv,next_sessions,result=apply(kv,sessions,h)
+            if h["status"] in UNCERTAIN or result==(h["status"],h.get("result")):
+                new_low,new_ahead=low,ahead|{entry.op}
+                while new_low in new_ahead:
+                    new_ahead=new_ahead-{new_low}
+                    new_low+=1
+                key=(new_low,new_ahead,tuple(sorted(next_kv.items())),tuple(sorted(next_sessions.items())))
+                if key not in seen:
+                    if len(seen)>=cache_limit:
+                        seen.clear()  # the memo only prunes; dropping it costs time, never correctness
+                    seen.add(key)
+                    stack.append((entry,kv,sessions,low,ahead))
+                    kv,sessions,low,ahead=next_kv,next_sessions,new_low,new_ahead
+                    if h["status"] not in UNCERTAIN:
+                        definite-=1
+                    lift(entry)
+                    entry=head.next
+                    continue
+            entry=entry.next
+        else:
+            # An operation returned before anything placed it: undo the last choice.
+            if not stack:
+                return False
+            entry,kv,sessions,low,ahead=stack.pop()
+            if operations[entry.op]["status"] not in UNCERTAIN:
+                definite+=1
+            unlift(entry)
+            entry=entry.next
+    return True
+
+def check(history,max_states=2000000,cache_limit=1000000):
+    validate(history)
     operations=[h for h in history if h["status"]!="NOT_LEADER"]
     if not operations:
         return {"status":"INCONCLUSIVE","reason":"no effect-bearing operations; empty histories are mathematically linearizable but provide no execution evidence","states":0,"operation_count":0}
-    for h in operations:
-        if h["response_time"]<h["invocation_time"]:
-            raise ValueError("reversed interval")
-    n=len(operations)
-    if n>24:
-        return {"status":"INCONCLUSIVE","reason":"history exceeds 24 operation bound","states":0}
-    predecessors=[]
-    for item in operations:
-        bits=0
-        for j,other in enumerate(operations):
-            if other["status"] not in uncertain and other["response_time"]<item["invocation_time"]:
-                bits|=1<<j
-        predecessors.append(bits)
-    visited=set()
-    count=0
-    exhausted=False
-    def search(remaining,kv,sessions):
-        nonlocal count,exhausted
-        if not remaining: return True
-        count+=1
-        if count>max_states:
-            exhausted=True
-            return False
-        identity=(remaining,tuple(sorted(kv.items())),tuple(sorted((k,v) for k,v in sessions.items())))
-        if identity in visited: return False
-        visited.add(identity)
-        for i,item in enumerate(operations):
-            if not (remaining>>i)&1: continue
-            rest=remaining&~(1<<i)
-            # An unknown outcome may be discarded without claiming it was aborted.
-            if item["status"] in uncertain and search(rest,kv,sessions): return True
-            if predecessors[i]&remaining: continue
-            next_kv,next_sessions,result=apply(kv,sessions,item)
-            if item["status"] in uncertain or result==(item["status"],item.get("result")):
-                if search(rest,next_kv,next_sessions): return True
-        return False
-    passed=search((1<<n)-1,{}, {})
-    return {"status":"PASS" if passed else "INCONCLUSIVE" if exhausted else "FAIL","states":count,"operation_count":n,"search_limit":max_states}
+    groups=components(sorted(operations,key=lambda h:h["invocation_time"]))
+    budget=[max_states]
+    status="PASS"
+    report={"operation_count":len(operations),"components":len(groups),"search_limit":max_states}
+    # Smallest groups first: a failure there is cheap to find and to read.
+    for group in sorted(groups,key=len):
+        outcome=_search(group,budget,cache_limit)
+        if outcome is False:
+            keys=sorted({next(iter(h["operation"].values()))["key"] for h in group})
+            status="FAIL"
+            report["failed_component"]={"keys":keys,"operation_count":len(group)}
+            break
+        if outcome is None:
+            status="INCONCLUSIVE"
+            break
+    return {"status":status,"states":min(max_states,max_states-budget[0]),**report}
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)
