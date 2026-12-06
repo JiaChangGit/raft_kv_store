@@ -89,7 +89,10 @@ CASES=[
      "                    io::ErrorKind::NotFound,\n"
      "                    \"identity exists but raft.wal is missing; refusing to assume an empty node\",\n"
      "                ));",
-     "                write_atomically(&directory, \"raft.wal\", &file_header(node_id, PRISTINE), \"init_before_rename_raft.wal\")?;",
+     # Since S17 every arm of that match yields the identity it read, so the
+     # mutant ends with one as well; before, the replacement no longer compiled.
+     "                write_atomically(&directory, \"raft.wal\", &file_header(node_id, PRISTINE), \"init_before_rename_raft.wal\")?;\n"
+     "                check_identity(&metadata_path, node_id)?",
      "existing_identity_without_wal_fails_closed","raft-storage"),
     # S2: snapshots and compaction (docs/SNAPSHOT_COMPACTION.md section 11).
     ("s2_compact_beyond_applied","crates/raft-core/src/lib.rs",
