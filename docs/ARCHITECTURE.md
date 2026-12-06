@@ -135,9 +135,12 @@ stateDiagram-v2
 | 送出請求 | `tools/kv_admin.py add N` → `client_listener` 解析成 `Input::Membership`；`Actor::run` 先確認 N 在位址表裡，否則回 `INVALID_ARGUMENT` |
 | 受理 | `Core::change_membership`：不是 leader 回 `NOT_LEADER`；已有變更進行中回 `CHANGE_IN_PROGRESS` |
 | 等本任期 commit | `Core::proceed_change`：leader 要先在本任期 commit 一筆 entry，才處理成員變更（raft-dev 郵件在 2015 年補上的規則，教學 08）；之後它確認最新的成員設定已經 commit |
-| 追趕 | `Phase::CatchingUp` 與 `Core::catch_up_progress`：固定 10 輪，第 10 輪少於 4 次心跳才算追上；整個過程超過 100 次心跳就放棄，回 `CATCH_UP_FAILED` |
-| 寫入成員設定 | `Core::append_config` 把 `Command::Config` 加進 log，並調整要複製的對象 |
+| 追趕 | `Phase::CatchingUp` 與 `Core::catch_up_progress`：固定 10 輪，第 10 輪少於 4 次心跳才算追上；整個過程超過 100 次心跳就放棄，回 `CATCH_UP_FAILED`。S17 起，新節點第一個回覆帶的資料目錄編號會被記下，之後的回覆編號不同就放棄（`Core::reply_counts`） |
+| 寫入成員設定 | `Core::append_config` 把 `Command::Config` 加進 log，連同每個投票成員的資料目錄編號，並調整要複製的對象 |
 | 完成 | `Core::after_commit`：成員設定 commit 後產生 `Effect::MembershipDone`，actor 回 OK；leader 自己不在新的成員設定裡時，在這裡退位 |
+
+S17 起，每個訊息都帶著寄件者的叢集編號與資料目錄編號（[叢集身分](CLUSTER_IDENTITY.md)）。節點程式在 `Actor::run` 用 `raft_protocol::admit` 決定收不收：叢集編號不同就丟掉，還沒有叢集編號的新節點從 leader 的第一個訊息學到並先落盤；
+core 在 `Core::reply_counts` 丟掉資料目錄編號和成員設定不符的回覆。模擬器用同一個 `admit`。
 
 規格與證明的界線見 [成員變更規格](MEMBERSHIP.md)；儲存格式見 [WAL 格式 2](STORAGE_FORMAT_V2.md)；讀取的推導見 [ReadIndex 規格](READ_INDEX.md)；group commit 見 [效能規格](PERFORMANCE.md) §6。
 作者的機器（WSL）上，Mermaid 的命令列渲染工具 `mmdc` 無法執行，所以四張圖只檢查過圖源；GitHub 支援直接顯示 Mermaid 區塊，實際的顯示要 push 後才能確認。

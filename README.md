@@ -13,6 +13,7 @@ What this implementation does:
 - Linearizable reads through ReadIndex.
 - Group commit: the writes that arrive together share one sync to disk.
 - The same `raft-core` runs inside a deterministic simulator and inside the real TCP nodes.
+- It recognizes a node that comes back with a wiped data directory and a node bootstrapped into another cluster; their votes and acknowledgements do not count.
 
 Most documents under `docs/` are in Traditional Chinese; [docs/GLOSSARY.md](docs/GLOSSARY.md) explains every term they use.
 
@@ -30,6 +31,7 @@ Most documents under `docs/` are in Traditional Chinese; [docs/GLOSSARY.md](docs
 | S10 | A final review: three defects and one robustness problem fixed, tests for 12 checks that no test guarded, a broken demo and two broken lesson scripts repaired | [DEVELOPMENT](docs/DEVELOPMENT.md) |
 | S12 | Tests for the last four unguarded checks that S10 left open | [DEVELOPMENT](docs/DEVELOPMENT.md) |
 | S16 | Continuous integration on GitHub Actions, running the same steps as the clean rebuild | [DEVELOPMENT](docs/DEVELOPMENT.md) |
+| S17 | Cluster and storage IDs that detect a wiped member and a second bootstrap; a linearizability checker for tens of thousands of operations; a one-hour soak test; an independent review of S1 | [CLUSTER_IDENTITY](docs/CLUSTER_IDENTITY.md), [LONG_RUN_CHECKS](docs/LONG_RUN_CHECKS.md) |
 
 [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) explains the order of the stages, what was deliberately left out and what each review found.
 
@@ -123,7 +125,10 @@ What to expect:
 
 A client sends one request at a time. After `TIMEOUT_UNKNOWN`, retry with the same client ID, sequence and content; a new request uses the next sequence. Put and Delete return the previous value.
 `.venv/bin/python tools/kv_admin.py --config config/cluster.toml status` prints a summary of the cluster: the leader, the term, the members, where the membership configuration sits in the log and whether it is committed. `remove N` takes a node out.
-To replace a failed node, add the new one first, then remove the old one. Do not re-add a node ID with a wiped data directory and do not bootstrap a second node: this version does not detect either mistake, and both can break safety.
+To replace a failed node, add the new one first, then remove the old one.
+A node that comes back under its old ID with a wiped data directory is recognized: its votes and acknowledgements do not count, and `status` lists it under `stale_members`; `remove` it, then `add` it, and it is a member again with its new directory.
+A second node started with `--bootstrap` becomes another cluster; `add` replies `CATCH_UP_FAILED` and says why. Wipe its data directory, restart it without `--bootstrap` and add it.
+Restoring a data directory from an old backup is not detected; do not do it.
 [docs/HANDS_ON.md](docs/HANDS_ON.md) runs an election, a write, killing the leader and restarting it with one command, and explains where each number comes from (in Chinese).
 
 ## Verification
@@ -132,28 +137,29 @@ To replace a failed node, add the new one first, then remove the old one. Do not
 |---|---|
 | Unit and integration tests | `cargo test --workspace`, `.venv/bin/python -m pytest -q tests` |
 | Lints | `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings` |
-| Simulation | 1,000 seeds (a seed fixes every random choice, so a run can be repeated exactly) × 10,000 events, checking invariants, conditions that must hold at every step, such as at most one leader per term |
+| Simulation | 1,000 seeds (a seed fixes every random choice, so a run can be repeated exactly) × 10,000 events, checking invariants, conditions that must hold at every step, such as at most one leader per term. Since S17 it also wipes nodes and bootstraps second clusters |
 | Crashes | failpoints (test switches that make a process stop itself at a chosen point) between writing, syncing, acknowledging, committing, applying and replying; real processes killed with SIGKILL and restarted on the same data |
-| Network faults | proxies that drop, delay, duplicate and reorder whole frames; histories checked for linearizability |
-| Mutation testing | 82 planted bugs, each run in an isolated copy; every one must make a test fail |
-| Lesson reproductions | the reproduction script of each of the 21 bug lessons still runs and reaches the saved conclusion (`bash scripts/run_lesson_repros.sh`) |
+| Network faults | proxies that drop, delay, duplicate and reorder whole frames; histories checked for linearizability, of tens of thousands of operations since S17 |
+| Soak test | three nodes reading and writing for one hour under seven rotating faults: 343,833 operations, 466 faults (leader isolated 67, follower isolated 66, partition 67, SIGKILL and restart 66, faulty link 67, node 4 added or removed 66, follower wiped, removed and added back 67); the whole history passes the check. Acceptance runs a 90-second version |
+| Mutation testing | 91 planted bugs, each run in an isolated copy; every one must make a test fail |
+| Lesson reproductions | the reproduction script of each of the 24 bug lessons still runs and reaches the saved conclusion (`bash scripts/run_lesson_repros.sh`) |
 | CI | every push to main and every pull request runs format, clippy, the Rust tests, the Python tests and the client demo on GitHub Actions, the same steps as `scripts/clean_rebuild.py`; the simulation, benchmarks and mutation tests stay in the full acceptance |
-| Acceptance contract | 18 phases in `acceptance/final.json`, run by `scripts/verify_gate.py`. P00–P08 are the nine phases of the original specification; S1–S6, S10, S12 and S16 added P10–P18, one each. P09 is not used |
+| Acceptance contract | 19 phases in `acceptance/final.json`, run by `scripts/verify_gate.py`. P00–P08 are the nine phases of the original specification; S1–S6, S10, S12, S16 and S17 added P10–P19, one each. P09 is not used |
 
 Each phase that passes leaves a receipt (a file recording the commands, the results and the source fingerprint) under `artifacts/`, which is not under version control.
 `.venv/bin/python scripts/status.py` shows the latest result of each phase and whether it matches the current source.
-`bash scripts/final_acceptance.sh` reruns everything from the mutation tests to P18; it can resume after an interruption and stops if a source file changes. It took about 45 minutes on the author's machine.
-The latest tag, `s16-ci-verified`, is created only after every phase passed on the exact source of that commit.
+`bash scripts/final_acceptance.sh` reruns everything from the mutation tests to P19; it can resume after an interruption and stops if a source file changes. It took about 45 minutes on the author's machine at S16; S17 added nine mutation cases and the 90-second soak.
+The latest tag, `s17-identity-and-soak-verified`, is created only after every phase passed on the exact source of that commit.
 
 ## What is not verified
 
 - There is no formal proof, of Raft or of this code.
-- There is no long soak test. Real-process linearizability checks look at no more than 24 operations at a time.
+- The soak test ran once, for one hour, on one WSL machine; the test program decides when faults happen, unsynchronized with the nodes' internal steps.
 - The simulator's administrator sends one membership change at a time, and each seed has 64 client operations.
-- The reviewer of S1 had also worked on S1, so S1 never had a fully independent review.
+- S1 and S17 were reviewed by someone who did not write them, but only in pieces, because the review tool could read only part of the code at a time; no review read the whole storage layer or the whole change at once ([review record](docs/INDEPENDENT_REVIEW_S1_S17.md), in Chinese).
 - The bug lessons are drafts: nobody else has followed them yet.
 - SIGKILL is not a power failure; a successful `sync_all` is trusted to mean the data is on disk.
-- Membership operator mistakes (re-adding a wiped node, bootstrapping twice) are not detected.
+- Restoring a data directory from an old backup is not detected: the storage ID is unchanged, and the node forgets the votes and entries after the backup.
 - Performance numbers come from one WSL machine and say nothing about other hardware.
 - The diagrams were checked only as Mermaid source; no renderer works on the author's machine.
 

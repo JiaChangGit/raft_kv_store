@@ -52,7 +52,7 @@ S10（最後一次複查）沒有新功能，找到與修正的事寫在 [開發
 |---|---|
 | [INDEPENDENT_REVIEW_S1_S4.md](INDEPENDENT_REVIEW_S1_S4.md) | S1～S4 的獨立審查與處理結果 |
 | [INDEPENDENT_REVIEW_S5.md](INDEPENDENT_REVIEW_S5.md) | S5 的獨立審查 |
-| [INDEPENDENT_REVIEW_S1_S17.md](INDEPENDENT_REVIEW_S1_S17.md) | 另一家模型對 S1 儲存層與 S17 改動的審查 |
+| [INDEPENDENT_REVIEW_S1_S17.md](INDEPENDENT_REVIEW_S1_S17.md) | 沒有參與實作的審查者對 S1 儲存層與 S17 改動的審查 |
 | [TEST_RECORD_20261114.md](TEST_RECORD_20261114.md) | 2026-11-14 實際跑過的測試與沒做的事 |
 | [ENGINEERING_HARDENING.md](ENGINEERING_HARDENING.md) | V1 時期的工程強化 |
 

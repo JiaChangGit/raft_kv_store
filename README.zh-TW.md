@@ -13,6 +13,7 @@ Raft 是一種共識演算法：讓幾台機器對「資料依什麼順序更新
 - GET 走 ReadIndex，讀到的結果是線性一致的。
 - 同一輪的多筆寫入合併成一次落盤（group commit）。
 - 同一份 `raft-core` 同時用在可重現的模擬器，以及真正透過 TCP 溝通的節點。
+- 認得出資料被清空後用原編號回來的節點，以及被引導成另一個叢集的節點；它們的票與確認都不算。
 
 第一次看到 Raft、WAL、ReadIndex 這些名詞，可以先查 [名詞表](docs/GLOSSARY.md)。
 
@@ -30,6 +31,7 @@ Raft 是一種共識演算法：讓幾台機器對「資料依什麼順序更新
 | S10 | 最後一次複查：修正三個缺陷與一個健壯性問題，為審查找到的 12 段沒有測試把關的檢查補上測試，修好壞掉的示範與教學腳本 | [開發歷程](docs/DEVELOPMENT.md) |
 | S12 | 為 S10 留下的最後 4 段檢查補上測試 | [開發歷程](docs/DEVELOPMENT.md) |
 | S16 | GitHub Actions 上的持續整合，跑的步驟和乾淨重建相同 | [開發歷程](docs/DEVELOPMENT.md) |
+| S17 | 叢集編號與資料目錄編號：偵測清空後回來的節點與第二次引導；可檢查上萬個操作的線性一致性檢查器；1 小時的浸泡測試；S1 的獨立審查 | [CLUSTER_IDENTITY](docs/CLUSTER_IDENTITY.md)、[LONG_RUN_CHECKS](docs/LONG_RUN_CHECKS.md) |
 
 每個階段為什麼這樣排、刻意不做什麼、每次審查找到什麼，寫在 [開發歷程](docs/DEVELOPMENT.md)。
 
@@ -122,7 +124,10 @@ cargo run -p raft-node -- --id 3 --config config/cluster.toml --data-dir data/no
 
 每個 client 一次只送一個請求。收到 `TIMEOUT_UNKNOWN` 時，用相同的 client ID、sequence 與內容重試；新的請求用下一個 sequence。Put 與 Delete 會回傳先前的值。
 `.venv/bin/python tools/kv_admin.py --config config/cluster.toml status` 印出叢集的摘要：leader、term、成員、成員設定的位置與它是否已 commit。`remove N` 移除一台。
-換掉故障的節點時，先加入新的，再移除舊的。有兩件事不要做：把清空過資料目錄的節點用原來的編號重新加入，以及讓第二台節點也用 `--bootstrap` 啟動。這一版偵測不到這兩種操作錯誤，做了可能破壞安全性，例如同一個 term 出現兩個 leader（原因見 [自問自答](docs/FAQ.md) Q20）。
+換掉故障的節點時，先加入新的，再移除舊的。
+清空過資料目錄的節點用原來的編號回來時，叢集認得出它：它的票與確認都不算，`status` 把它列在 `stale_members`；照提示先 `remove` 再 `add`，它就以新的資料目錄重新成為成員。
+第二台節點也用 `--bootstrap` 啟動時，它會成為另一個叢集；`add` 會回覆 `CATCH_UP_FAILED` 並說明原因，要清空它的資料目錄、不帶 `--bootstrap` 重啟再加入。
+用舊的備份還原資料目錄偵測不到，不要這樣做（原因見 [自問自答](docs/FAQ.md) Q20 與 [叢集身分](docs/CLUSTER_IDENTITY.md)）。
 [docs/HANDS_ON.md](docs/HANDS_ON.md) 用一行命令跑完選舉、寫入、終止 leader 再重新啟動，並解釋每個數字是怎麼來的。
 
 ## 驗證到哪裡
@@ -131,28 +136,29 @@ cargo run -p raft-node -- --id 3 --config config/cluster.toml --data-dir data/no
 |---|---|
 | 單元與整合測試 | `cargo test --workspace`、`.venv/bin/python -m pytest -q tests` |
 | 格式與靜態檢查 | `cargo fmt --all -- --check`、`cargo clippy --workspace --all-targets -- -D warnings` |
-| 模擬 | 1,000 個種子（決定隨機事件的數字，同一個種子能重跑出完全相同的過程），每個種子 10,000 個事件；每一步都檢查不變量，也就是任何時刻都必須成立的條件，例如同一個 term 最多一個 leader |
+| 模擬 | 1,000 個種子（決定隨機事件的數字，同一個種子能重跑出完全相同的過程），每個種子 10,000 個事件；每一步都檢查不變量，也就是任何時刻都必須成立的條件，例如同一個 term 最多一個 leader。S17 起也會清空節點、把節點引導成第二個叢集 |
 | 當機 | failpoint（讓 process 在指定位置自行終止的測試開關）設在寫入、同步、回覆 ACK、commit、套用、回覆 client 之間；真實 process 用 SIGKILL 終止，再以原資料目錄重啟 |
-| 網路故障 | proxy 以完整的 frame 為單位丟棄、延遲、重複、調換順序；歷史紀錄做線性一致性檢查 |
-| mutation 測試 | 82 個刻意植入的錯誤，各自在隔離的副本裡跑，每一個都必須讓某個測試失敗 |
-| 教學的重現 | 21 篇 bug 教學的重現腳本都能執行，結論和保存的輸出相同（`bash scripts/run_lesson_repros.sh`） |
+| 網路故障 | proxy 以完整的 frame 為單位丟棄、延遲、重複、調換順序；歷史紀錄做線性一致性檢查，S17 起可檢查上萬個操作 |
+| 浸泡測試 | 三台節點在七種輪流注入的故障下持續讀寫 1 小時：343,833 個操作、466 次故障（隔離 leader 67 次、隔離 follower 66 次、切成兩邊 67 次、SIGKILL 後重啟 66 次、一條連線出錯 67 次、加入或移除節點 4 共 66 次、清空一台再移除、加回 67 次），整段歷史檢查通過。驗收跑 90 秒的短版 |
+| mutation 測試 | 91 個刻意植入的錯誤，各自在隔離的副本裡跑，每一個都必須讓某個測試失敗 |
+| 教學的重現 | 24 篇 bug 教學的重現腳本都能執行，結論和保存的輸出相同（`bash scripts/run_lesson_repros.sh`） |
 | CI | 每次 push 到 main、每個 pull request，都在 GitHub Actions 上跑格式、clippy、Rust 測試、Python 測試與 client 示範，步驟和 `scripts/clean_rebuild.py` 相同；模擬、效能量測與 mutation 測試留在完整驗收裡 |
-| 驗收契約 | `acceptance/final.json` 的 18 個階段，由 `scripts/verify_gate.py` 執行。P00～P08 是最初規格的九個階段，S1～S6、S10、S12 與 S16 依序各加了 P10～P18；P09 沒有使用 |
+| 驗收契約 | `acceptance/final.json` 的 19 個階段，由 `scripts/verify_gate.py` 執行。P00～P08 是最初規格的九個階段，S1～S6、S10、S12、S16 與 S17 依序各加了 P10～P19；P09 沒有使用 |
 
 每個階段驗收通過後，會在 `artifacts/` 留下 receipt（記錄命令、結果與來源指紋的檔案）；`artifacts/` 不在版本控制內。
 `.venv/bin/python scripts/status.py` 列出每個階段最近一次的結果，以及它是否對應目前的來源。
-`bash scripts/final_acceptance.sh` 從 mutation 測試一路重跑到 P18，中斷後可以續跑，來源檔一變就停；在作者的機器上約 45 分鐘。
-最新的 tag `s16-ci-verified` 只在每個階段都對那個 commit 的來源通過後才建立。
+`bash scripts/final_acceptance.sh` 從 mutation 測試一路重跑到 P19，中斷後可以續跑，來源檔一變就停；在作者的機器上，S16 時約 45 分鐘，S17 多了九個 mutation 案例與 90 秒的浸泡。
+最新的 tag `s17-identity-and-soak-verified` 只在每個階段都對那個 commit 的來源通過後才建立。
 
 ## 沒有驗證的事
 
 - 沒有形式化證明，不論是 Raft 本身還是這份程式。
-- 沒有長時間的浸泡測試。真實 process 的線性一致性檢查，一次最多只看 24 個操作。
+- 浸泡測試只在一台 WSL 上跑過一次 1 小時；故障的時機由測試程式決定，和節點內部的時間點沒有同步。
 - 模擬器的管理者一次只送一個成員變更，每個種子只有 64 個用戶端操作。
-- S1 的審查者也參與過 S1 的撰寫，S1 沒有經過完全獨立的審查。
+- S1 與 S17 經過沒有參與撰寫的審查者審查，但審查工具一次能讀的份量有限，只能分段看，沒有一次看完整個儲存層或整個改動（[審查紀錄](docs/INDEPENDENT_REVIEW_S1_S17.md)）。
 - bug 教學都是草稿：還沒有第二個人照著做過。
 - SIGKILL 不等於斷電；`sync_all` 成功就假設資料已經寫到磁碟上。
-- 成員變更的操作錯誤（重新加入清空的節點、引導第二台）偵測不到。
+- 用舊的備份還原資料目錄偵測不到：資料目錄編號和原本相同，節點會忘記備份之後的投票與 entry。
 - 效能數字只來自一台 WSL 機器，不能套到其他硬體。
 - 架構圖只檢查過 Mermaid 圖源；作者的機器上沒有能用的渲染器。
 

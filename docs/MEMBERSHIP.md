@@ -119,6 +119,7 @@
 - 新型別 `Voters`：一組節點編號，內部為位元集合（第 n 位代表節點 n），提供包含、人數、多數、加入、移除、依編號走訪。
   合法的位元集合：非空，而且只用到第 1～7 位。
 - 新的 log 命令 `Command::Config { voters }`：JSON 為 `{"Config":{"voters":[1,2,3]}}`，清單必須遞增、不重複、非空、皆在 1～7。
+  S17 起多一個欄位 `storage_ids`，依序記每個投票成員的資料目錄編號：`{"Config":{"voters":[1,2,3],"storage_ids":[a,b,c]}}`（[叢集身分](CLUSTER_IDENTITY.md) §4）。
   從 WAL 讀出的 entry 與經由 AppendEntries 收到的 entry 使用同一個檢查。
 - 某個 index 的設定 = log 中 index 不超過它的最新 `Config` entry；若 log 中沒有（已被壓縮），則為快照記錄的設定；兩者都沒有時為「無設定」。
 - core 的**目前設定** = 最後一筆 entry 所在位置的設定。`DurableState` 另外記錄 log 中每筆設定 entry 的位置，推導時不必掃描整個 log。
