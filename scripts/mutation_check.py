@@ -401,6 +401,10 @@ CASES=[
      "            Some(_) => return Err(invalid(\"this node already belongs to another cluster\")),",
      "            Some(_) => {}",
      "the_storage_id_is_kept_and_the_cluster_uid_is_set_once","raft-storage"),
+    ("s17_bootstrap_without_cluster_uid","crates/raft-node/src/main.rs",
+     "    if wal.cluster_uid().is_none() && *wal.state() == bootstrap_state(id, storage_id) {",
+     "    if false {",
+     "an_interrupted_bootstrap_gets_its_cluster_uid_and_a_joiner_never_bootstraps","raft-node"),
 ]
 
 def classify(test,stdout,stderr):

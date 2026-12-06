@@ -511,7 +511,8 @@
         "a_snapshot_sent_to_a_new_node_carries_the_storage_ids",
         "the_storage_id_is_kept_and_the_cluster_uid_is_set_once",
         "an_identity_without_a_storage_id_is_refused",
-        "an_interrupted_cluster_uid_write_keeps_the_old_identity"
+        "an_interrupted_cluster_uid_write_keeps_the_old_identity",
+        "an_interrupted_bootstrap_gets_its_cluster_uid_and_a_joiner_never_bootstraps"
       ],
       "pytest_nodes": [
         "tests/history/test_checker_scale.py::test_same_answers_as_the_exhaustive_search",
@@ -532,7 +533,7 @@
         "artifacts/reports/simulation.json",
         "artifacts/reports/mutations.json"
       ],
-      "notes": "S17 adds two things. (1) Long-run checks: the linearizability checker now splits a history into groups that cannot affect each other and searches each with Wing and Gong's algorithm plus Lowe's memo, so it reads histories of thousands of operations; the old exhaustive checker stays as a test oracle. tools/soak.py runs a real cluster under seven rotating faults; this phase runs its 90-second version, and the one-hour run is recorded in docs/LONG_RUN_CHECKS.md section 9. (2) Cluster identity (docs/CLUSTER_IDENTITY.md): storage IDs and cluster UIDs; replies from a voter whose storage ID differs from the one its configuration recorded never count, such a node never campaigns, and messages from another cluster are dropped. The simulator wipes nodes and bootstraps second clusters and checks invariant I11; the report must show that these faults happened. Eight s17_* mutation cases must be detected."
+      "notes": "S17 adds two things. (1) Long-run checks: the linearizability checker now splits a history into groups that cannot affect each other and searches each with Wing and Gong's algorithm plus Lowe's memo, so it reads histories of thousands of operations; the old exhaustive checker stays as a test oracle. tools/soak.py runs a real cluster under seven rotating faults; this phase runs its 90-second version, and the one-hour run is recorded in docs/LONG_RUN_CHECKS.md section 9. (2) Cluster identity (docs/CLUSTER_IDENTITY.md): storage IDs and cluster UIDs; replies from a voter whose storage ID differs from the one its configuration recorded never count, such a node never campaigns, and messages from another cluster are dropped. The simulator wipes nodes and bootstraps second clusters and checks invariant I11; the report must show that these faults happened. Nine s17_* mutation cases must be detected."
     }
   },
   "reports": {
@@ -1070,7 +1071,8 @@
           "s17_envelope_identity_unchecked",
           "s17_snapshot_storage_ids_unchecked",
           "s17_identity_without_storage_id_accepted",
-          "s17_cluster_uid_changeable"
+          "s17_cluster_uid_changeable",
+          "s17_bootstrap_without_cluster_uid"
         ]
       }
     ]

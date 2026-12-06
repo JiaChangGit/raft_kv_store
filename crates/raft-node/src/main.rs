@@ -1011,6 +1011,34 @@ impl Actor {
     }
 }
 
+/// Bootstrap a never-used directory when asked, and make sure a bootstrapped
+/// node has its cluster UID (docs/MEMBERSHIP.md §6, docs/CLUSTER_IDENTITY.md §4).
+/// Returns what happened to the request, for the trace.
+fn prepare_identity(wal: &mut Wal, id: NodeId, bootstrap: bool) -> io::Result<&'static str> {
+    let storage_id = wal.storage_id();
+    // Only a never-used directory is bootstrapped, so the flag is harmless on
+    // restarts. A directory that learned a cluster UID from a leader is not
+    // new, even if a crash left its log empty.
+    let outcome = if !bootstrap {
+        "not_requested"
+    } else if *wal.state() == DurableState::default()
+        && wal.snapshot().is_none()
+        && wal.cluster_uid().is_none()
+    {
+        wal.save(&bootstrap_state(id, storage_id))?;
+        "bootstrapped"
+    } else {
+        "ignored_existing_data"
+    };
+    // A new cluster gets its UID right after the bootstrap entry is durable. If
+    // a crash came in between, the log is still exactly that entry, which only
+    // this node's own bootstrap writes, so the UID is created now.
+    if wal.cluster_uid().is_none() && *wal.state() == bootstrap_state(id, storage_id) {
+        wal.set_cluster_uid(raft_storage::fresh_id()?)?;
+    }
+    Ok(outcome)
+}
+
 fn main() -> io::Result<()> {
     let args: Vec<_> = std::env::args().skip(1).collect();
     if args.iter().any(|arg| arg == "--help" || arg == "-h") {
@@ -1064,27 +1092,7 @@ fn main() -> io::Result<()> {
     let client = TcpListener::bind(own.client_addr)?;
     let mut wal = Wal::open(data_dir, id)?;
     let storage_id = wal.storage_id();
-    // docs/MEMBERSHIP.md §6: only a never-used directory is bootstrapped, so the
-    // flag is harmless on restarts. The entry is durable before we serve.
-    // S17 (docs/CLUSTER_IDENTITY.md §4): a directory that learned a cluster UID
-    // from a leader is not new, even if a crash left its log empty.
-    let bootstrap = if !bootstrap {
-        "not_requested"
-    } else if *wal.state() == DurableState::default()
-        && wal.snapshot().is_none()
-        && wal.cluster_uid().is_none()
-    {
-        wal.save(&bootstrap_state(id, storage_id))?;
-        "bootstrapped"
-    } else {
-        "ignored_existing_data"
-    };
-    // A new cluster gets its UID right after the bootstrap entry is durable. If
-    // a crash came in between, the log is still exactly that entry, which only
-    // this node's own bootstrap writes, so the UID is created now.
-    if wal.cluster_uid().is_none() && *wal.state() == bootstrap_state(id, storage_id) {
-        wal.set_cluster_uid(raft_storage::fresh_id()?)?;
-    }
+    let bootstrap = prepare_identity(&mut wal, id, bootstrap)?;
     println!(
         "{}",
         json!({"kind":"bootstrap","node_id":id,"outcome":bootstrap,
@@ -1636,5 +1644,62 @@ mod tests {
             actor.batches
         );
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    fn fresh_dir(name: &str) -> PathBuf {
+        std::env::temp_dir().join(format!(
+            "{name}-{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ))
+    }
+
+    /// docs/CLUSTER_IDENTITY.md §12.1: a crash between the bootstrap entry and
+    /// the cluster UID is completed on the next start, with or without the flag;
+    /// a node that learned its UID from a leader is never bootstrapped.
+    #[test]
+    fn an_interrupted_bootstrap_gets_its_cluster_uid_and_a_joiner_never_bootstraps() {
+        let dir = fresh_dir("bootstrap-identity");
+        {
+            let mut wal = Wal::open(&dir, 1).unwrap();
+            assert_eq!(prepare_identity(&mut wal, 1, true).unwrap(), "bootstrapped");
+            assert!(wal.cluster_uid().is_some());
+        }
+        // The crash: the bootstrap entry is durable, the UID never written.
+        let interrupted = fresh_dir("bootstrap-interrupted");
+        {
+            let mut wal = Wal::open(&interrupted, 1).unwrap();
+            let state = bootstrap_state(1, wal.storage_id());
+            wal.save(&state).unwrap();
+            assert_eq!(wal.cluster_uid(), None);
+        }
+        {
+            let mut wal = Wal::open(&interrupted, 1).unwrap();
+            assert_eq!(
+                prepare_identity(&mut wal, 1, false).unwrap(),
+                "not_requested"
+            );
+            assert!(
+                wal.cluster_uid().is_some(),
+                "completed without the flag too"
+            );
+        }
+        // A joiner that learned a UID but crashed before its first log write.
+        let joiner = fresh_dir("bootstrap-joiner");
+        {
+            let mut wal = Wal::open(&joiner, 2).unwrap();
+            wal.set_cluster_uid(77).unwrap();
+            assert_eq!(
+                prepare_identity(&mut wal, 2, true).unwrap(),
+                "ignored_existing_data"
+            );
+            assert_eq!((wal.cluster_uid(), wal.state().last_index()), (Some(77), 0));
+        }
+        for path in [dir, interrupted, joiner] {
+            let _ = std::fs::remove_dir_all(path);
+        }
     }
 }

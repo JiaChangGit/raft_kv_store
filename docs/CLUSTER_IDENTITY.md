@@ -167,4 +167,10 @@ Raft 的論文假設節點的穩定儲存不會遺失，所以沒有處理這兩
 | 過期的自己不參選 | 目前的 | 第 7 個種子：I10 |
 | 追趕時的編號比對 | 目前的 | 第 326 個種子：I11 |
 
-- mutation：8 個 `s17_*` 案例全部被抓到；另外兩個既有案例（`s4_snapshot_records_latest_configuration`、`s12_envelope_voters_unchecked`）的原文因這次的改動更新，也都被抓到。
+- mutation：9 個 `s17_*` 案例全部被抓到；另外兩個既有案例（`s4_snapshot_records_latest_configuration`、`s12_envelope_voters_unchecked`）的原文因這次的改動更新，也都被抓到。
+
+### 12.4 獨立審查（2026-12-05～06）
+
+依 §10 交給 `gpt-oss-120b`。免費方案的額度限制讓它只能分段看（每段 10～20 KB），看不到段與段之間的關係。S1 的儲存層 30 條、S17 的改動約 55 條意見，對照程式後沒有成立的缺陷；
+其中一條指出的路徑確實沒有測試：寫完引導用的設定、寫叢集編號之前當機。把那段啟動邏輯抽成 `prepare_identity`，補了測試 `an_interrupted_bootstrap_gets_its_cluster_uid_and_a_joiner_never_bootstraps`
+與 mutation 案例 `s17_bootstrap_without_cluster_uid`（第 9 個 `s17_*` 案例）。逐條的判斷在 [審查紀錄](INDEPENDENT_REVIEW_S1_S17.md)。
