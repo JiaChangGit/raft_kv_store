@@ -45,7 +45,7 @@ docs/lessons/11-install-from-a-newer-term/repro.sh
 
 約 1～2 分鐘（兩個版本各建置一次）。它只在暫存目錄工作，結束時刪除。完整輸出在 [expected-output.txt](expected-output.txt)。
 
-腳本把同一個測試檔 [interrupted_install.rs](interrupted_install.rs) 放進兩個版本裡執行。測試用的是正式的 `Core` 和 `Wal`，沒有網路：
+腳本把同一個測試檔 [interrupted_install.rs](interrupted_install.rs) 放進兩個版本裡執行：修正前的 `s4-membership-verified` 與修正後的 `s16-ci-verified`（2026-12-06 改成固定的 tag：原本用目前的程式，S17 改了 API 之後測試檔就編不過）。測試用的是正式的 `Core` 和 `Wal`，沒有網路：
 
 1. 節點 2 的磁碟上是 term 3、投給節點 3、log 到 index 2。
 2. 把一則「term 5 的 leader 送來、涵蓋到 index 6（term 5）、一次送完」的 InstallSnapshot 交給 core，看它要求落盤什麼。
@@ -60,7 +60,7 @@ docs/lessons/11-install-from-a-newer-term/repro.sh
    4. restart 1: REFUSED: snapshot is newer than the durable term
    4. restart 2: REFUSED: snapshot is newer than the durable term
 
-== current source  (after the fix)
+== s16-ci-verified  (after the fix)
    ...
    4. restart 1: STARTED with term 5 vote None log base index 6 of term 5
    4. restart 2: STARTED with term 5 vote None log base index 6 of term 5
