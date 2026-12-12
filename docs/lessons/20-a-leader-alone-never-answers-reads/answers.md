@@ -33,5 +33,6 @@ GET 在 0.51 秒回 `OK`、結果 `A`，時間正好落在 PUT 落盤之後。�
 這時沒有任何 follower 的 `acked_round` 到達新輪次，`finish_reads` 算出的 `confirmed` 比讀取的輪次小，讀取留著不回答。
 單元測試 `read_tests::replies_to_requests_sent_before_the_read_do_not_confirm_it` 守的就是這件事，修正後仍然通過。
 
-**動手練習。** 修正後，GET 回 `OK` 的時間在 0.1 秒以內（第 3 節的實測是 0.0 秒）；修正前等 3 秒回 `TIMEOUT_UNKNOWN`。
+**動手練習。** 修正後，GET 回 `OK` 的時間在 0.1 秒以內（第 3 節的實測是 0.0 秒）；修正前約 10 秒後回 `TIMEOUT_UNKNOWN`（2026-12-12 實測 10.07 秒，修正後 0.04 秒）。
+不是第 3 節的 3 秒，因為第 3 節的腳本只送一次，等到節點自己的上限；`kv_client` 每次最多等 1 秒，沒有結果就重送，一共試 10 秒才放棄。
 如果你在修正前的版本也立刻成功，檢查是不是剛好有其他寫入同時落盤（第 1 題），或者已經用 `kv_admin.py add` 加入了其他節點。

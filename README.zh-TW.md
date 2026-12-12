@@ -148,7 +148,7 @@ cargo run -p raft-node -- --id 3 --config config/cluster.toml --data-dir data/no
 每個階段驗收通過後，會在 `artifacts/` 留下 receipt（記錄命令、結果與來源指紋的檔案）；`artifacts/` 不在版本控制內。
 `.venv/bin/python scripts/status.py` 列出每個階段最近一次的結果，以及它是否對應目前的來源。
 `bash scripts/final_acceptance.sh` 從 mutation 測試一路重跑到 P19，中斷後可以續跑，來源檔一變就停；在作者的機器上，S16 時約 45 分鐘，S17 多了九個 mutation 案例與 90 秒的浸泡。
-最新的 tag `s17-identity-and-soak-verified` 只在每個階段都對那個 commit 的來源通過後才建立。
+最新的 tag `s18-lessons-followed-verified` 只在每個階段都對那個 commit 的來源通過後才建立。
 
 ## 沒有驗證的事
 
@@ -156,7 +156,7 @@ cargo run -p raft-node -- --id 3 --config config/cluster.toml --data-dir data/no
 - 浸泡測試只在一台 WSL 上跑過一次 1 小時；故障的時機由測試程式決定，和節點內部的時間點沒有同步。
 - 模擬器的管理者一次只送一個成員變更，每個種子只有 64 個用戶端操作。
 - S1 與 S17 經過沒有參與撰寫的審查者審查，但審查工具一次能讀的份量有限，只能分段看，沒有一次看完整個儲存層或整個改動（[審查紀錄](docs/INDEPENDENT_REVIEW_S1_S17.md)）。
-- bug 教學都是草稿：還沒有第二個人照著做過。
+- bug 教學都是草稿：沒看過專案的 AI 讀者在全新的 clone 上照著做過一遍，走不通的地方已修正；還沒有真人照著做過。
 - SIGKILL 不等於斷電；`sync_all` 成功就假設資料已經寫到磁碟上。
 - 用舊的備份還原資料目錄偵測不到：資料目錄編號和原本相同，節點會忘記備份之後的投票與 entry。
 - 效能數字只來自一台 WSL 機器，不能套到其他硬體。

@@ -149,7 +149,7 @@ Restoring a data directory from an old backup is not detected; do not do it.
 Each phase that passes leaves a receipt (a file recording the commands, the results and the source fingerprint) under `artifacts/`, which is not under version control.
 `.venv/bin/python scripts/status.py` shows the latest result of each phase and whether it matches the current source.
 `bash scripts/final_acceptance.sh` reruns everything from the mutation tests to P19; it can resume after an interruption and stops if a source file changes. It took about 45 minutes on the author's machine at S16; S17 added nine mutation cases and the 90-second soak.
-The latest tag, `s17-identity-and-soak-verified`, is created only after every phase passed on the exact source of that commit.
+The latest tag, `s18-lessons-followed-verified`, is created only after every phase passed on the exact source of that commit.
 
 ## What is not verified
 
@@ -157,7 +157,7 @@ The latest tag, `s17-identity-and-soak-verified`, is created only after every ph
 - The soak test ran once, for one hour, on one WSL machine; the test program decides when faults happen, unsynchronized with the nodes' internal steps.
 - The simulator's administrator sends one membership change at a time, and each seed has 64 client operations.
 - S1 and S17 were reviewed by someone who did not write them, but only in pieces, because the review tool could read only part of the code at a time; no review read the whole storage layer or the whole change at once ([review record](docs/INDEPENDENT_REVIEW_S1_S17.md), in Chinese).
-- The bug lessons are drafts: nobody else has followed them yet.
+- The bug lessons are drafts: an AI reader new to the project followed all of them from a fresh clone, and what stopped it was fixed; no person has done so yet.
 - SIGKILL is not a power failure; a successful `sync_all` is trusted to mean the data is on disk.
 - Restoring a data directory from an old backup is not detected: the storage ID is unchanged, and the node forgets the votes and entries after the backup.
 - Performance numbers come from one WSL machine and say nothing about other hardware.

@@ -18,7 +18,7 @@
 | [ARCHITECTURE.md](ARCHITECTURE.md) | 元件、一次寫入與一次讀取的流程、成員變更；附 Mermaid 圖與對照的程式位置 |
 | [LEARNING_GUIDE.md](LEARNING_GUIDE.md) | 帶讀：跟著一筆 PUT 走完整個系統，附練習 |
 | [HANDS_ON.md](HANDS_ON.md) | 實際操作：一行命令跑完選舉、寫入、終止 leader、恢復，並解釋每個數字 |
-| [lessons/](lessons/README.md) | 21 篇 bug 教學（草稿），每篇都有重現步驟與當時的輸出；索引裡有每個 bug 怎麼發現、怎麼找到根因的總表 |
+| [lessons/](lessons/README.md) | 24 篇 bug 教學（草稿），每篇都有重現步驟與當時的輸出；索引裡有每個 bug 怎麼發現、怎麼找到根因的總表 |
 | [FAQ.md](FAQ.md) | 自問自答：27 個問題檢查自己懂了沒有，每題附可以驗證答案的地方 |
 | [GLOSSARY.md](GLOSSARY.md) | 名詞與縮寫 |
 | [DEVELOPMENT.md](DEVELOPMENT.md) | 開發歷程：各階段做了什麼、為什麼是這個順序、刻意不做什麼、每次審查找到什麼 |

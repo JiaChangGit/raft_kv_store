@@ -168,9 +168,21 @@ cargo test -p raft-core a_single_voter_leader_answers_a_read_without_waiting
 3. 如果 leader 不在自己的成員設定裡（正在移除自己），一台的計算會變成怎樣？
 4. 為什麼補上的那一行不會讓三台的叢集提早回答讀取？用輪次說明。
 
-**動手練習。** 用 `--bootstrap` 啟動節點 1（見 README 快速開始的第一行），先不要加其他節點。
-用 `kv_client` 寫入一筆再讀出來，記下 GET 花了多久。接著在暫存目錄建置 tag `s9-public-verified` 的版本重做一次。
-做對的話，你會看到和第 3 節相同的差別。
+**動手練習。** 在專案根目錄只啟動節點 1，不加其他節點：
+
+```bash
+cargo run -q -p raft-node -- --id 1 --config config/cluster.toml --data-dir data/lesson20 --bootstrap
+```
+
+在另一個 terminal（同樣在專案根目錄）寫入一筆再讀出來，看 GET 花了多久：
+
+```bash
+.venv/bin/python -m tools.kv_client --address 127.0.0.1:7201 --client-id 7 --sequence 0 Put x A
+time .venv/bin/python -m tools.kv_client --address 127.0.0.1:7201 --client-id 7 --sequence 1 Get x
+```
+
+按 Ctrl-C 停掉節點，取出修正前的版本（`mkdir /tmp/lesson20 && git archive s9-public-verified | tar -x -C /tmp/lesson20`），在 `/tmp/lesson20` 裡用同一行命令啟動節點 1，再回到專案根目錄做同樣的寫入與讀取。
+做對的話，一邊立刻讀到 `A`，另一邊等到逾時。先猜一下會等多久：第 3 節是 3 秒，`kv_client` 也是嗎？
 
 解答在 [answers.md](answers.md)。
 

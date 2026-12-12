@@ -20,7 +20,7 @@
 
 ## 3. 親手重現
 
-在專案根目錄執行（需要 Rust，見 [SETUP](../../SETUP.md)；建置兩份 release 版本，約 5 分鐘）：
+在專案根目錄執行（需要 Rust，見 [SETUP](../../SETUP.md)；建置兩份 release 版本，約 1～5 分鐘）：
 
 ```bash
 bash docs/lessons/22-a-wiped-voter-lost-a-committed-entry/repro.sh
@@ -126,7 +126,7 @@ cargo test -p raft-core wiped
 3. 為什麼檢查放在「計票的一方」，而不是「投票的一方」？
 4. 如果操作者把清空的節點用 `add 3` 加回去（沒有先移除），會發生什麼？
 
-**練習**：在 `crates/raft-core/src/membership_tests.rs` 寫一個測試，用 `Net` 重演第 4 節：三台設定 {1,2,3}，節點 1 落後；清空節點 3（`net.wipe(3, 903)`）；讓節點 1 參選，只連通 1 和 3。目標：有 S17 的檢查時，節點 1 不會成為 leader；把 `reply_counts` 的檢查改成 `if false` 時，它會。
+**練習**：在 `crates/raft-core/src/membership_tests.rs` 寫一個測試，用 `Net` 重演第 4 節：三台設定 {1,2,3}，節點 1 落後；清空節點 3（`net.wipe(3, 903)`）；讓節點 1 參選，只連通 1 和 3（`net.deliver(link(1, 3))`）。起點不必從選舉開始重演：`Net::new` 可以直接給每個節點一份 `DurableState`，讓節點 1 比另外兩台少一筆就好。目標：有 S17 的檢查時，節點 1 不會成為 leader；把 `reply_counts` 的檢查改成 `if false` 時，它會。
 
 解答在 [answers.md](answers.md)。
 

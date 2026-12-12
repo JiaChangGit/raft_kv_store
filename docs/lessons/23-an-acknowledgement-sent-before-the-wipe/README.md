@@ -20,7 +20,7 @@
 
 ## 3. 親手重現
 
-在專案根目錄執行（需要 Rust；建置三份 release 版本並各跑 1,000 個種子，約 8 分鐘）：
+在專案根目錄執行（需要 Rust；建置三份 release 版本並各跑 1,000 個種子，約 1～8 分鐘）：
 
 ```bash
 bash docs/lessons/23-an-acknowledgement-sent-before-the-wipe/repro.sh

@@ -29,6 +29,14 @@ def write_lesson(root: Path, name: str = "01-sample-bug", status: str = "完成"
     return folder
 
 
+class CheckoutTests(unittest.TestCase):
+    def test_every_clone_gets_lf_scripts(self):
+        # Without this rule a clone made with core.autocrlf=true has CRLF scripts,
+        # and bash refuses them: env: 'bash\\r': No such file or directory.
+        rules = (Path(__file__).resolve().parents[1] / ".gitattributes").read_text(encoding="utf-8")
+        self.assertIn("* text=auto eol=lf", rules.splitlines())
+
+
 class LessonCheckTests(unittest.TestCase):
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory()

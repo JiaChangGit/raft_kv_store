@@ -12,7 +12,7 @@ say() { printf '\n== %s\n' "$*"; }
 
 say "1. A copy of the current code"
 mkdir "$WORK/src"
-git -C "$ROOT" archive HEAD | tar -x -C "$WORK/src"
+git -C "$ROOT" archive s2-snapshot-compaction-verified | tar -x -C "$WORK/src"
 
 # plant FILE OLD NEW: replace exactly one occurrence, like mutation_check.py.
 plant() {
