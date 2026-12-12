@@ -157,7 +157,7 @@ flowchart LR
 - 起點：commit `62e61d1`，`crates/raft-protocol/src/lib.rs` 的 `is_quorum`。在專案根目錄取出一份副本：
   `mkdir /tmp/lesson10 && git archive 62e61d1 | tar -x -C /tmp/lesson10`。
 - 目標：把交集拿掉，改成 `members.0.count_ones() as usize >= self.majority()`（植入 C），預測 `raft-protocol` 與 `raft-core` 的測試中哪些會失敗，再實際執行：
-  `cargo test --no-fail-fast -p raft-protocol -p raft-core`。少了 `--no-fail-fast`，cargo 在第一個失敗的 crate 就停，你只會看到一部分。
+  `cd /tmp/lesson10 && cargo test --no-fail-fast -p raft-protocol -p raft-core`。少了 `--no-fail-fast`，cargo 在第一個失敗的 crate 就停，你只會看到一部分。
 - 怎麼知道做對了：你能說出哪些測試失敗、它們各自在檢查什麼；和解答的實測結果比對。
 
 ## 10. 面試時怎麼講
