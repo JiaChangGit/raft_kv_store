@@ -166,7 +166,7 @@ if next.term < found.base.term {
 修正前的失敗輸出（2026-11-14 實際執行）保存在 `artifacts/audit/independent-review-20261114/evidence/f1-red-before-fix.txt`；
 `artifacts/` 不在版本控制內，所以它只存在做審查的那台機器上。
 
-真實叢集的重現腳本在同一個資料夾的 `repro/repro_install_newer_term.py`。做法：三台、`--snapshot-every 3`；停掉一台 follower；
+真實叢集的重現腳本也在那台機器上，沒有公開；它用的是當時的工具，不保證能配合目前的程式。想自己做一次的話，做法是：三台、`--snapshot-every 3`；停掉一台 follower；
 反覆停掉再啟動 leader，直到 term 至少多 2；寫入 18 筆讓 leader 壓縮；帶著中斷點環境變數啟動那台 follower，等標記檔出現後 `SIGKILL`；再啟動兩次。
 
 ## 8. 還沒解決的事

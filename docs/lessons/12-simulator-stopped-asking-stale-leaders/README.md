@@ -38,7 +38,7 @@ I8（讀取新鮮度）是：讀取開始時，觀察者記下「任何節點已
 docs/lessons/12-simulator-stopped-asking-stale-leaders/repro.sh
 ```
 
-約 5～8 分鐘（三個版本各建置一次 release 模擬器，各跑兩次 1,000 個種子）。它只在暫存目錄工作，結束時刪除。完整輸出在 [expected-output.txt](expected-output.txt)。
+約 3～8 分鐘（三個版本各建置一次 release 模擬器，各跑兩次 1,000 個種子）。它只在暫存目錄工作，結束時刪除。完整輸出在 [expected-output.txt](expected-output.txt)。
 
 腳本對三個版本各做兩件事：原樣跑一次模擬器（對照組）；把 `raft-core` 裡「回合已被多數確認」這個條件拿掉，再跑一次。
 
@@ -51,7 +51,7 @@ docs/lessons/12-simulator-stopped-asking-stale-leaders/repro.sh
    control (correct read path):      all 1000 seeds passed; reads answered: 19294
    mistake planted in raft-core:      all 1000 seeds passed; reads answered: 20721
 
-== current  (current source: any self-believed leader, plus reads aimed at deposed ones)
+== s1-s4-review-verified  (the fix: any self-believed leader, plus reads aimed at deposed ones)
    control (correct read path):      all 1000 seeds passed; reads answered: 19271; requests that reached a deposed leader: 2502
    mistake planted in raft-core:      FAILED at seed 21: I8 Read Freshness node=3 read=1000011 readIndex=100 < committed 101 at start; requests that reached a deposed leader: 65
 ```
@@ -133,7 +133,7 @@ mutation 測試也看不出來：每個植入的錯誤只指定一個單元測�
 
 ## 7. 怎麼證明修好了
 
-- 第 3 節的第三組：同一個植入，在目前的版本第 21 個種子就被 I8 抓到；對照組通過，送到過期 leader 的請求 2,502 次。
+- 第 3 節的第三組：同一個植入，在修正後的版本（tag `s1-s4-review-verified`）第 21 個種子就被 I8 抓到；對照組通過，送到過期 leader 的請求 2,502 次。
 - `sim_must_catch_unconfirmed_read` 在隔離的 mutation 執行中判定為「抓到」（對照組通過）。
 - 真實 process：把植入的錯誤編進 `raft-node` 後執行 `tests/integration/test_read_index.py` 與 `test_faults.py`，新測試失敗，
   舊 leader 的回覆是 `{'status': 'OK', 'result': 'old', ...}`（它真的回了舊值），其餘 5 個照樣通過；正式的程式連跑 3 次都通過。
@@ -158,8 +158,8 @@ mutation 測試也看不出來：每個植入的錯誤只指定一個單元測�
 
 **動手練習：只做一半的修正夠不夠？**
 
-- 起點：`crates/raft-sim/src/cluster.rs` 裡 `advance` 尾端那段「對 `deposed_leader()` 額外發讀取」的程式。在暫存副本裡讓那個條件永遠不成立，只留下隨機挑選；再植入第 3 節的錯誤。
-- 目標：先預測 1,000 個種子裡模擬器抓不抓得到，再實際跑 `cargo run --release -p raft-sim -- --seeds 1000 --events 10000`，並看報告裡的 `stale_leader_requests`。
+- 起點：用 `KEEP=1 docs/lessons/12-simulator-stopped-asking-stale-leaders/repro.sh` 保留副本，進入最後一行印出的 `WORK` 目錄下的 `s1-s4-review-verified/`（第 3 節的錯誤已經植入）。在 `crates/raft-sim/src/cluster.rs` 找到 `advance` 尾端那段「對 `deposed_leader()` 額外發讀取」的程式，讓那個條件永遠不成立，只留下隨機挑選。
+- 目標：先預測 1,000 個種子裡模擬器抓不抓得到，再實際跑 `cargo run --release --locked -p raft-sim -- --seeds 1000 --events 10000`，並看報告裡的 `stale_leader_requests`。
 - 怎麼知道做對了：和解答的實際數字比對，並說出為什麼隨機挑選不夠。
 
 ## 10. 面試時怎麼講

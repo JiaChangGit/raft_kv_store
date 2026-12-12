@@ -3,13 +3,15 @@
 # majority to confirm leadership") in three versions and let ONLY the simulator
 # look for it. S3's simulator finds it; S4's does not, although nothing in the
 # read path changed: S4 changed whom the simulated clients talk to.
-# Builds three versions in a temporary directory; changes nothing in the repository.
+# Builds three tagged versions in a temporary directory; changes nothing in the
+# repository. KEEP=1 keeps them for the exercise.
 set -euo pipefail
 
 LESSON="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd -- "$LESSON/../../.." && pwd)"
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/stale-leader-reads.XXXXXX")"
-trap 'rm -rf "$WORK"' EXIT
+trap 'if [ -n "${KEEP:-}" ]; then echo "kept: WORK=$WORK"; else rm -rf "$WORK"; fi' EXIT
+FIX=s1-s4-review-verified
 say() { printf '\n== %s\n' "$*"; }
 SEEDS=1000
 EVENTS=10000
@@ -45,19 +47,15 @@ else:
 PY
 }
 
-for ref in s3-read-index-verified s4-membership-verified current; do
+for ref in s3-read-index-verified s4-membership-verified "$FIX"; do
   case $ref in
     s3-*) what="S3: requests go to the lowest-numbered node that believes it is leader" ;;
     s4-*) what="S4: requests go to the leader with the highest term" ;;
-    current) what="current source: any self-believed leader, plus reads aimed at deposed ones" ;;
+    "$FIX") what="the fix: any self-believed leader, plus reads aimed at deposed ones" ;;
   esac
   say "$ref  ($what)"
   mkdir "$WORK/$ref"
-  if [ "$ref" = current ]; then
-    (cd "$ROOT" && git ls-files -co --exclude-standard -z | tar --null -T - -cf -) | tar -x -C "$WORK/$ref"
-  else
-    git -C "$ROOT" archive "$ref" | tar -x -C "$WORK/$ref"
-  fi
+  git -C "$ROOT" archive "$ref" | tar -x -C "$WORK/$ref"
   echo "   control (correct read path):      $(campaign "$ref" no)"
   echo "   mistake planted in raft-core:      $(campaign "$ref" yes)"
 done

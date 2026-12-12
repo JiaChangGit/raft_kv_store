@@ -7,7 +7,7 @@
    control (correct read path):      all 1000 seeds passed; reads answered: 19294
    mistake planted in raft-core:      all 1000 seeds passed; reads answered: 20721
 
-== current  (current source: any self-believed leader, plus reads aimed at deposed ones)
+== s1-s4-review-verified  (the fix: any self-believed leader, plus reads aimed at deposed ones)
    control (correct read path):      all 1000 seeds passed; reads answered: 19271; requests that reached a deposed leader: 2502
    mistake planted in raft-core:      FAILED at seed 21: I8 Read Freshness node=3 read=1000011 readIndex=100 < committed 101 at start; requests that reached a deposed leader: 65
 
