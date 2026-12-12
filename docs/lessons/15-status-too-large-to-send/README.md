@@ -115,7 +115,13 @@ let kv = if kv_bytes > STATUS_KV_BYTES { Value::Null } else { kv };
 
 **動手練習：門檻在哪裡？**
 
-- 起點：`repro.sh` 用的舊版節點程式，與第 3 節「每筆 4 KiB 的值」。
+- 起點：在專案根目錄用 `KEEP=1 docs/lessons/15-status-too-large-to-send/repro.sh` 保留舊版節點程式，把最後一行印出的 `WORK=…` 貼到 shell。`probe.py` 的第四個參數是要寫入幾筆 4 KiB 的值：
+
+  ```bash
+  .venv/bin/python docs/lessons/15-status-too-large-to-send/probe.py "$WORK/target/release/raft-node" "$WORK" try-240 240
+  ```
+
+  第三個參數是這次的名稱，每次要換一個。做完後刪掉 `$WORK`。
 - 目標：由第 3 節的 `kv_bytes`（300 筆 1,232,591 bytes）推算舊版從第幾筆開始無法回覆，再實際寫入門檻兩側的筆數驗證。
 - 怎麼知道做對了：推算和實測一致；和解答比對。
 

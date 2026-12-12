@@ -7,7 +7,7 @@ LESSON="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd -- "$LESSON/../../.." && pwd)"
 mkdir -p "$ROOT/artifacts/runs"
 WORK="$(mktemp -d "$ROOT/artifacts/runs/lesson15.XXXXXX")"
-trap 'rm -rf "$WORK"' EXIT
+trap 'if [ -n "${KEEP:-}" ]; then echo "kept: WORK=$WORK"; else rm -rf "$WORK"; fi' EXIT
 REF=s1-s4-review-verified
 mkdir "$WORK/src"
 git -C "$ROOT" archive "$REF" | tar -x -C "$WORK/src"

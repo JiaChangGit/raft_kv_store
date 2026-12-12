@@ -134,9 +134,9 @@ S6 再補上預檢：`scripts/preflight_phase.py` 先拿磁碟上現有的報告
 
 **動手練習：還有沒有別條永遠過不了的要求？**
 
-- 起點：`e5f09c2` 的檢查器與契約（`git show e5f09c2:scripts/verify_gate.py`、`git show e5f09c2:acceptance/final.json`），以及 `artifacts/reports/` 裡現有的報告。
-- 目標：對契約裡每一條 `required_nonempty`，用**舊的**檢查器只檢查那一個鍵，列出哪些鍵在真實報告上永遠過不了。
-- 怎麼知道做對了：你列出的清單和解答一致，並說得出每一個「過不了」的鍵在報告裡是什麼型別。
+- 起點：`e5f09c2` 的檢查器與契約。在專案根目錄用 `KEEP=1 docs/lessons/17-a-rule-the-checker-could-not-meet/repro.sh` 保留它們：最後一行印出的 `WORK` 目錄下有 `scripts/verify_gate.py` 和 `final.json`。
+- 目標：對契約裡每一條 `required_nonempty`，用**舊的**檢查器只檢查那一個鍵，列出哪些鍵在真實報告上永遠過不了。真正的報告要跑完整驗收才有，但這裡只看型別，自己造一份就夠：`command`、`isolation` 在報告裡是字串，`metrics`、`environment` 是物件，`runs` 是清單。怎麼載入檢查器、怎麼呼叫 `validate_report`，照 [probe.py](probe.py) 的寫法；報告檔要放在 `WORK` 底下，舊檢查器不接受別處的檔案。
+- 怎麼知道做對了：你列出的清單和解答一致，並從舊檢查器的程式指出它為什麼過不了。
 
 ## 10. 面試時怎麼講
 

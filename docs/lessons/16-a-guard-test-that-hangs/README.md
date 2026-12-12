@@ -18,7 +18,7 @@
 ## 2. 需要的背景
 
 **Mutation 測試。** 故意在程式裡植入一個已知的錯（叫 mutant），再跑測試。測試失敗，表示它守得住這條規則；測試照樣通過，表示它沒在守。
-本專案用 `scripts/mutation_check.py` 逐一植入錯誤，目前有 63 個案例。
+本專案用 `scripts/mutation_check.py` 逐一植入錯誤，當時有 63 個案例。
 
 **actor 迴圈。** 節點只用一個執行緒（actor）處理所有事情。迴圈每一圈先處理到期的計時器，再從佇列取出輸入：用戶端請求、狀態查詢、停止訊號等等。它同一時間只做一件事。
 
@@ -175,8 +175,23 @@ while !worker.is_finished() {
 
 **動手練習：只靠限時等待夠不夠？**
 
-- 起點：目前的程式碼，`crates/raft-node/src/main.rs` 裡的 `saturated_outbound_pool_does_not_starve_status`。
-- 目標：在副本中刪掉第二次狀態查詢（`again_tx` 那一段），保留限時等待停止；植入 `saturated_pool_spin`，經 `capped_run.py` 執行這個測試。先寫下你的推論，再看實際結果。
+- 起點：在專案根目錄取出一份副本，並植入 `saturated_pool_spin`：
+
+  ```bash
+  mkdir /tmp/lesson16 && git archive HEAD | tar -x -C /tmp/lesson16
+  .venv/bin/python docs/lessons/16-a-guard-test-that-hangs/probe.py plant /tmp/lesson16
+  ```
+
+- 目標：在副本的 `crates/raft-node/src/main.rs` 找到 `saturated_outbound_pool_does_not_starve_status`，刪掉第二次狀態查詢：從 `let (again_tx, again_rx)` 那一行起，到 `tx.send(Input::Stop)` 的前一行為止；後面限時等待停止的部分留著。
+  先寫下你的推論，再經 `capped_run.py` 執行（不要直接跑 `cargo test`，測試若卡住會一直輸出）：
+
+  ```bash
+  cd /tmp/lesson16
+  python3 scripts/capped_run.py --timeout 60 --cap 268435456 -- \
+    cargo test -q --locked -p raft-node saturated_outbound_pool > out.txt 2>&1; echo "exit $?"
+  grep -a -A2 "panicked at" out.txt
+  ```
+
 - 怎麼知道做對了：結果和推論一致，而且你說得出是哪一行讓測試結束的；再和解答比對。
 
 ## 10. 面試時怎麼講

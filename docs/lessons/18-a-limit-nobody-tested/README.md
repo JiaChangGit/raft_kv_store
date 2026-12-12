@@ -68,7 +68,7 @@ docs/lessons/18-a-limit-nobody-tested/repro.sh
    node 2 caught up in 0.2 s
 ```
 
-看三個地方：
+term、角色、送出的筆數每次執行都不同；要看的是 node 2 追得上還是追不上。看三個地方：
 
 - 第一段：57 個測試**全部通過**。整套測試看不出上限被改回 32。審查時另外跑過 `cargo test --workspace` 與 32 個整合測試，也全部通過。
 - 第三段：node 2 過了 15 秒還是 `last_applied 0`，term 已經升到 27。另外兩台在 AppendEntries 裡合計送出 31 萬多筆 entry，而叢集的 log 只有 104 筆；
@@ -169,7 +169,13 @@ sequenceDiagram
 
 **動手練習：落後多少筆才會出事？**
 
-- 起點：`repro.sh` 用的「S5＋上限 32」節點程式，以及 `probe.py`（第四個參數可以指定停機期間寫入幾筆）。
+- 起點：在專案根目錄用 `KEEP=1 docs/lessons/18-a-limit-nobody-tested/repro.sh` 保留「S5＋上限 32」的節點程式，把最後一行印出的 `WORK=…` 貼到 shell。`probe.py` 的第四個參數是停機期間寫入幾筆：
+
+  ```bash
+  .venv/bin/python docs/lessons/18-a-limit-nobody-tested/probe.py "$WORK/target-s5/debug/raft-node" "$WORK/try-20" "limit 32" 20
+  ```
+
+  第二個參數是這次的資料目錄，每次要換一個。
 - 目標：先推論「落後 20 筆」與「落後 40 筆」各會怎樣，再實際執行驗證。
 - 怎麼知道做對了：推論和實測一致；和解答比對。
 
