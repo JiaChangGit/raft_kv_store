@@ -2,13 +2,13 @@
 # Lesson 06: two copies of the same workspace share one cargo target directory.
 # The second copy's source says QUORUM = 2, but its test runs the first copy's
 # QUORUM = 3, because cargo judged the reused build "Fresh".
-# Writes only under one temporary directory, removed at exit.
+# Writes only under one temporary directory, removed at exit (KEEP=1 keeps it).
 set -euo pipefail
 
 LESSON="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd -- "$LESSON/../../.." && pwd)"
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/shared-target.XXXXXX")"
-trap 'rm -rf "$WORK"' EXIT
+trap 'if [ -n "${KEEP:-}" ]; then echo "kept: WORK=$WORK"; else rm -rf "$WORK"; fi' EXIT
 say() { printf '\n== %s\n' "$*"; }
 TEST=quorum_is_two_of_three
 # The lesson was written during S3. S4 removed the fixed QUORUM constant this script
@@ -23,7 +23,9 @@ copy() {
   if [ "$2" = yes ]; then
     # Give every file the modification time it has in the original checkout.
     (cd "$WORK/$1" && find . -type f | while read -r f; do
-       [ -e "$ROOT/$f" ] && touch -r "$ROOT/$f" "$f"; done)
+       # An `if`, not `[ ] && touch`: the tag has files HEAD lacks, and when the last
+       # one is missing, `&&` would end the loop with status 1 and set -e would stop here.
+       if [ -e "$ROOT/$f" ]; then touch -r "$ROOT/$f" "$f"; fi; done)
   fi
 }
 test_in() {  # test_in COPY TARGET: run the quorum test, print what cargo did

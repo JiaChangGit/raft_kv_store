@@ -134,7 +134,7 @@ flowchart LR
 
 - 換成植入 B 後，單獨執行這個案例：對照組通過、植入 B 被抓到（2026-11-13，暫存副本中執行 `scripts/mutation_check.py s4_leader_counts_itself_outside_configuration`）。
 - 第 3 節的三組對照：同一個測試放過 A、抓到 B，對照組通過。
-- 完整驗收的 mutation 報告（`artifacts/reports/mutations.json`）中，這個案例判定為「抓到」。
+- 完整驗收的 mutation 報告（`artifacts/reports/mutations.json`，跑過完整驗收才會產生，不在版本控制內）中，這個案例判定為「抓到」。
 - 首次失敗的紀錄：2026-11-13 第一次執行 S4 的 19 個案例，報告 `s4_leader_counts_itself_outside_configuration: SURVIVED (removing_a_follower_and_then_the_leader)`，其餘 18 個抓到。
 
 ## 8. 還沒解決的事

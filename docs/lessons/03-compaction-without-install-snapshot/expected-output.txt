@@ -1,5 +1,5 @@
 
-== 1. Two copies of the current code
+== 1. Two copies of the code as of s2-snapshot-compaction-verified
    'without': the leader has no way to send a snapshot (as after S2 step 4)
    'with':    unchanged
 

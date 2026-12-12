@@ -25,6 +25,8 @@ old rule: SURVIVED
 new rule: test_not_run
 ```
 
+（`filtered out` 的數字是 kv-state 當時的測試數，之後會變大。）
+
 cargo 以 0 結束：名稱過濾不到任何測試，所以「0 個通過、0 個失敗」，對 cargo 來說是成功。
 舊規則看不到 `名稱 ... FAILED`，判為「存活」，好像這個測試擋不住錯誤；新規則看到輸出中完全沒有 `test 名稱 ... ` 這一行，判為 `test_not_run`，
 指出問題在案例設定（名稱打錯），而不是測試本身。這個情況是寫練習時才想到的，`test_not_run` 也是那時才加上的。

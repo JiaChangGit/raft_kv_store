@@ -101,7 +101,7 @@ S4 讓「同一步裡附加一份只有自己一台的設定」成為可能，�
 
 ## 5. 為什麼嚴重
 
-- **節點程式會停下來（推論）。** `raft-node` 用 `queue.push_front` 先執行完成後的效果（`main.rs:425`），`kv-state` 的 `apply` 在順序不對時 `assert` 失敗（`lib.rs:48`）。
+- **節點程式會停下來（推論）。** `raft-node` 用 `queue.push_front` 先執行完成後的效果（`62e61d1` 的 `main.rs:425`），`kv-state` 的 `apply` 在順序不對時 `assert` 失敗（同一個 commit 的 `lib.rs:48`）。
   依程式碼，節點會在套用 69 時 panic 而結束。這次沒有在真實 process 上重現，因為要剛好在 NoOp 等待 commit 的那一步把設定縮成一台，時序很難用 Python 工具精準控制。
 - **出事的正是唯一的投票成員。** 觸發條件是「把設定縮小到 leader 自己一台」，也就是那一刻叢集只靠這一台。它停下來，整個叢集就無法服務，直到它重啟。
 - **不是資料遺失（推論）。** 69 在 panic 前已經落盤；重啟後節點從快照（或 0）重新得知 commit、依序套用，可以恢復。這一點依恢復流程推論，沒有在這個情境下實測。
@@ -110,7 +110,7 @@ S4 讓「同一步裡附加一份只有自己一台的設定」成為可能，�
 
 ## 6. 怎麼修
 
-在 `seal()` 裡把這一步的所有 `Apply` 排到 barrier **前面**，其他效果維持原本的順序放在 barrier 後面：
+在 `seal()` 裡把這一步的所有 `Apply` 排到 barrier **前面**，其他效果維持原本的順序放在 barrier 後面（`62e61d1` 的樣子；S5 起 `state` 換成只帶變動的 `delta`，順序的處理沒有變）：
 
 ```rust
 // 修正前：barrier 插在最前面
@@ -162,7 +162,7 @@ sealed.extend(rest);
 
 **動手練習：兩台還會出事嗎？**
 
-- 起點：`repro.sh` 的兩個版本，以及測試 `applies_stay_in_order_when_a_barrier_commits_more`。
+- 起點：用 `KEEP=1 docs/lessons/09-apply-overtaken-by-its-barrier/repro.sh` 保留兩個版本（最後一行印出的 `WORK` 目錄下的 `before/` 與 `after/`），以及 `crates/raft-core/src/membership_tests.rs` 裡的測試 `applies_stay_in_order_when_a_barrier_commits_more`。
 - 目標：寫一個變形，從 `{1,2,3}` 移除節點 3（剩下兩台投票成員），其餘步驟相同。預測修正前的版本會不會讓套用超車、效果順序是什麼，再實際執行。
 - 怎麼知道做對了：你能說出修正前的版本在這個變形下效果順序如何、有沒有超車，以及原因；和解答的實測結果比對。
 

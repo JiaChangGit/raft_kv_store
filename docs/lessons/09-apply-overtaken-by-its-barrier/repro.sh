@@ -7,7 +7,7 @@ set -euo pipefail
 LESSON="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd -- "$LESSON/../../.." && pwd)"
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/apply-order.XXXXXX")"
-trap 'rm -rf "$WORK"' EXIT
+trap 'if [ -n "${KEEP:-}" ]; then echo "kept: WORK=$WORK"; else rm -rf "$WORK"; fi' EXIT
 say() { printf '\n== %s\n' "$*"; }
 REF=62e61d1
 TEST=applies_stay_in_order_when_a_barrier_commits_more

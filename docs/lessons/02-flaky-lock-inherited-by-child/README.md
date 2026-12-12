@@ -63,7 +63,7 @@ docs/lessons/02-flaky-lock-inherited-by-child/repro.sh
 
 父程序已經關了自己的把手，卻拿不回鎖，因為子程序手上的副本還指向同一次開啟。子程序 exec 之後，副本被自動關閉，鎖才回來。
 
-**第 3 步：真正的測試，修正前後各跑 40 次。** 腳本從目前的程式取出一份副本，拿掉修正（下一節會說明修正是什麼），重複執行整個測試程式：
+**第 3 步：真正的測試，修正前後各跑 40 次。** 腳本從 tag `s2-snapshot-compaction-verified` 取出一份副本，拿掉修正（下一節會說明修正是什麼），重複執行整個測試程式：
 
 ```text
    without serialization: 20 failures in 40 runs
@@ -145,7 +145,7 @@ fn real_process_crash_during_snapshot_install_recovers() {
 ```
 
 `unwrap_or_else(|poisoned| poisoned.into_inner())` 的意思是：就算前一個測試失敗而讓 mutex 進入「poisoned」狀態，後面的測試仍然照常執行，
-不會因為一個失敗連帶讓其他測試都失敗。四個測試都加上了這一行。
+不會因為一個失敗連帶讓其他測試都失敗。當時的四個測試都加上了這一行（現在有五個，後來新增的那個也有）。
 
 ## 7. 怎麼證明修好了
 

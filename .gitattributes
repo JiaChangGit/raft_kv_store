@@ -1,0 +1,3 @@
+# Check every text file out with LF. A clone made with core.autocrlf=true would
+# otherwise get CRLF scripts, and bash refuses them: env: 'bash\r': No such file.
+* text=auto eol=lf

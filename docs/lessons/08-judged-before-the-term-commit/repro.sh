@@ -7,7 +7,7 @@ set -euo pipefail
 LESSON="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd -- "$LESSON/../../.." && pwd)"
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/term-commit.XXXXXX")"
-trap 'rm -rf "$WORK"' EXIT
+trap 'if [ -n "${KEEP:-}" ]; then echo "kept: WORK=$WORK"; else rm -rf "$WORK"; fi' EXIT
 say() { printf '\n== %s\n' "$*"; }
 # The commit with the fix and its regression test; "before" puts back the
 # original order of the checks (the fix was made before any commit had it).

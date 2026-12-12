@@ -25,7 +25,7 @@ python3 -I "$LESSON/flock_demo.py" "$WORK/demo.lock" | sed 's/^/   /'
 
 say "3. The real test binary, $RUNS runs each, without and with the fix"
 mkdir "$WORK/src"
-git -C "$ROOT" archive HEAD | tar -x -C "$WORK/src"
+git -C "$ROOT" archive s2-snapshot-compaction-verified | tar -x -C "$WORK/src"
 TEST="$WORK/src/crates/raft-storage/tests/crash_process.rs"
 cp "$TEST" "$WORK/fixed.rs"
 grep -v 'let _serial = serial();' "$WORK/fixed.rs" > "$WORK/unfixed.rs"

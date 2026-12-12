@@ -1,15 +1,18 @@
 #!/usr/bin/env bash
 # Lesson 03: turn on log compaction before InstallSnapshot exists, and the first
 # leader that needs a discarded entry has nothing it can send.
-# Builds two copies of the current code under one temporary directory, removed at exit.
+# Builds two copies of the S2 code under one temporary directory, removed at exit
+# (KEEP=1 keeps it for the exercise). The tag is fixed so that the line number and
+# the counts stay the ones quoted in README.md.
 set -euo pipefail
 
 LESSON="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd -- "$LESSON/../../.." && pwd)"
+TAG=s2-snapshot-compaction-verified
 SEEDS="${SEEDS:-60}"
 EVENTS="${EVENTS:-3000}"
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/compaction-order.XXXXXX")"
-trap 'rm -rf "$WORK"' EXIT
+trap 'if [ -n "${KEEP:-}" ]; then echo "kept: WORK=$WORK"; else rm -rf "$WORK"; fi' EXIT
 
 say() { printf '\n== %s\n' "$*"; }
 campaign() {
@@ -17,10 +20,10 @@ campaign() {
      --seeds "$SEEDS" --events "$EVENTS" --output "$WORK/$2.json")
 }
 
-say "1. Two copies of the current code"
+say "1. Two copies of the code as of $TAG"
 for copy in without with; do
   mkdir "$WORK/$copy"
-  git -C "$ROOT" archive HEAD | tar -x -C "$WORK/$copy"
+  git -C "$ROOT" archive "$TAG" | tar -x -C "$WORK/$copy"
 done
 CORE="$WORK/without/crates/raft-core/src/lib.rs"
 ANCHOR='            return self.send_snapshot_chunk(peer, effects);'

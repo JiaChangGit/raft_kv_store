@@ -37,7 +37,7 @@
 docs/lessons/05-marker-seen-before-written/repro.sh
 ```
 
-約 10 秒。它把目前的程式取出兩份到暫存目錄，結束時刪除。完整輸出在 [expected-output.txt](expected-output.txt)。
+約 10 秒。它從 tag `s2-snapshot-compaction-verified` 取出兩份程式到暫存目錄，結束時刪除。完整輸出在 [expected-output.txt](expected-output.txt)。
 
 **第 0 步：實際發生過的那一次。** [observed-failure.txt](observed-failure.txt) 是驗收階段 11 保存下來的原始輸出：
 
@@ -50,7 +50,7 @@ docs/lessons/05-marker-seen-before-written/repro.sh
 
 測試預期標記內容是 `init_after_wal_before_identity`，讀到的卻是空字串。同一個測試幾分鐘前在階段 10 才通過。
 
-**第 1～3 步：把時間窗拉大。** 一份副本放回舊的寫法（原地建立再寫入），另一份是現在的寫法（寫暫存檔再 rename）。
+**第 1～3 步：把時間窗拉大。** 一份副本放回舊的寫法（原地建立再寫入），另一份是修正後的寫法（寫暫存檔再 rename）。
 兩份都在各自的「兩個動作之間」插入 300 毫秒的等待（用環境變數 `RAFT_WAL_MARKER_GAP_MS` 控制，正常執行不會設定）：
 
 ```text
@@ -59,7 +59,7 @@ docs/lessons/05-marker-seen-before-written/repro.sh
    assertion `left == right` failed
      left: ""
 
-== 3. Current version, 300 ms between writing and renaming the marker
+== 3. Fixed version, 300 ms between writing and renaming the marker
    result: pass
 ```
 
@@ -78,7 +78,7 @@ if let Ok(marker) = std::env::var("RAFT_WAL_FAILPOINT_MARKER")
 }
 ```
 
-測試端（`crates/raft-storage/tests/crash_process.rs`）：
+測試端（`crates/raft-storage/tests/crash_process.rs`，節錄）：
 
 ```rust
 while !marker.exists() && Instant::now() < deadline {   // 每 5 ms 看一次
@@ -100,7 +100,7 @@ sequenceDiagram
 ```
 
 失敗需要測試的某一次輪詢剛好落在 ① 與 ② 之間。這段時間通常只有微秒，而測試每 5 毫秒才看一次，所以極少撞上。
-第 9 節的練習實際量過：在舊寫法中再多等 1 毫秒，10 次都沒失敗；多等 10 毫秒（超過輪詢間隔），10 次全部失敗。
+第 9 節的練習實際量過：多等 10 毫秒（超過輪詢間隔），每次都失敗；只多等 1 毫秒，結果就看時機，兩次量測差很多（0/10 與 18/20）。
 這也解釋了為什麼它從 V1 到現在一直沒被發現：S2 的完整驗收把這類測試跑了很多次（每個階段都重跑前面階段的測試），才終於撞上一次。
 
 ## 5. 為什麼嚴重
@@ -141,8 +141,8 @@ if let Ok(marker) = std::env::var("RAFT_WAL_FAILPOINT_MARKER") {
 ## 7. 怎麼證明修好了
 
 - 第 3 節的第 2、3 步是確定性的：同樣插入 300 毫秒，舊寫法必定失敗、新寫法必定通過。
-- 修正後，`crash_process` 的 4 個真實 process 測試連跑 3 次都通過；設定 300 毫秒等待時也通過。
-- 修正後重新執行的完整驗收（階段 00～11）結果記在 `artifacts/acceptance-final/`；以 `scripts/status.py` 核對。
+- 修正後，`crash_process` 當時的 4 個真實 process 測試連跑 3 次都通過；設定 300 毫秒等待時也通過。
+- 修正後重新執行的完整驗收（階段 00～11）結果記在 `artifacts/acceptance-final/`（跑過完整驗收才會產生，不在版本控制內）；以 `scripts/status.py` 核對。
 - 原始失敗的輸出與 receipt 保存在 `artifacts/audit/s2-marker-race/`（被 Git 忽略，只在開發機上）。
 
 ## 8. 還沒解決的事
@@ -163,9 +163,18 @@ if let Ok(marker) = std::env::var("RAFT_WAL_FAILPOINT_MARKER") {
 
 **動手練習：時間窗要多大才會出事？**
 
-- 起點：`repro.sh` 建出的「舊版本」副本做法。
-- 目標：先預測，再把 `RAFT_WAL_MARKER_GAP_MS` 分別設為不設定、`1`、`10`，各跑 10 次 `real_process_crash_during_initialization_recovers`，數失敗次數。
-- 怎麼知道做對了：你能用測試的輪詢間隔解釋結果，並說出真實情況下這個時間窗大約有多長。
+- 起點：用 `KEEP=1 docs/lessons/05-marker-seen-before-written/repro.sh` 保留副本。最後一行會印出 `WORK=…`；進入那個目錄下的 `old/`，舊寫法已經放好。
+- 目標：先預測，再把 `RAFT_WAL_MARKER_GAP_MS` 分別設為不設定、`1`、`10`，各跑 10 次，數失敗次數。不設定時拿掉第三行的 `RAFT_WAL_MARKER_GAP_MS=1`：
+
+  ```bash
+  failed=0
+  for i in $(seq 10); do
+    RAFT_WAL_MARKER_GAP_MS=1 cargo test -q --locked -p raft-storage --test crash_process \
+      real_process_crash_during_initialization_recovers >/dev/null 2>&1 || failed=$((failed + 1))
+  done; echo "$failed/10"
+  ```
+
+- 怎麼知道做對了：你能用測試的輪詢間隔解釋結果，並說出真實情況下這個時間窗大約有多長。提示：這個測試一次會走三個中斷點，等於有三次撞上的機會。
 
 ## 10. 面試時怎麼講
 

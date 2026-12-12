@@ -137,7 +137,7 @@ FIXED: format 2 refuses both cases and does not touch the file.
 - 資料壞了 → 不正常，應該拒絕啟動。
 
 舊版程式判斷「只寫了一半」的方法是：**看 header 寫的長度，比檔案剩下的大小還長，就當作沒寫完。**
-這是舊版 `crates/raft-storage/src/lib.rs` 裡的實際程式（第 243～253 行）：
+這是舊版 `crates/raft-storage/src/lib.rs` 裡的實際程式（第 243～251 行，節錄）：
 
 ```rust
 let payload_len = check_header(&record_header[..available], next_sequence)?;

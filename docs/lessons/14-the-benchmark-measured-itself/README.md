@@ -98,7 +98,7 @@ flowchart LR
 
 - 規格 §2 的表 A、表 B 是用舊工具量的，數字保留原樣作為紀錄；S5 的正式前後對照以 `write-benchmark.json`（直接送出）為準，補記中寫明。
 - 測試中途若程式崩潰而沒有走到 `close()`，歷史檔就不會寫出；`with Cluster(...)` 的寫法會走到，手動建立的叢集要自己呼叫 `close()`。
-- V1 時期 `artifacts/reports/benchmark.json` 的數字包含這個成本，沒有重量。
+- V1 時期 `artifacts/reports/benchmark.json`（不在版本控制內）的數字包含這個成本，沒有重量。
 
 ## 9. 自我檢查與練習
 

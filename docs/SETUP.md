@@ -39,7 +39,7 @@ curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profil
 ## 3. 取得原始碼並建置
 
 ```bash
-git clone <儲存庫網址> raft-kv
+git clone https://github.com/JiaChangGit/raft_kv_store.git raft-kv
 cd raft-kv
 python3 -m venv .venv
 .venv/bin/python -m pip install -r requirements-dev.txt
@@ -152,6 +152,7 @@ bash scripts/run_lesson_repros.sh
 | 用 2026-11-17 之前的 tag 建置時，一台的叢集 Get 回 `TIMEOUT_UNKNOWN` | 舊版有這個 bug（[教學 20](lessons/20-a-leader-alone-never-answers-reads/README.md)）。更新到目前的版本 |
 | 用 2026-11-17 之前的 tag 建置時，第一次 `cargo test` 有 3 個 raft-node 測試 `File exists`，第二次就過 | 舊版有這個 bug（[教學 21](lessons/21-a-fresh-clone-fails-its-first-test-run/README.md)）。更新到目前的版本 |
 | 測試偶爾逾時、效能數字比文件慢很多 | 機器很忙。先看 `uptime` 的負載；WSL 開機時常有 `dockerd`、`containerd` 佔著 CPU |
+| 執行 `.sh` 時出現 `env: 'bash\r': No such file or directory` | 這份 clone 的檔案是 Windows 的換行字元。2026-12-12 起 `.gitattributes` 會避免這件事；更早的 clone 請重新 clone 一份 |
 | 驗收停在 `source changed` | 驗收期間有原始檔被改了。改完再從頭跑 |
 | 專案放在 `/mnt/c` 底下，測試非常慢 | 移到 Linux 的家目錄（見第 1 節） |
 
@@ -159,5 +160,5 @@ bash scripts/run_lesson_repros.sh
 
 1. [架構說明](ARCHITECTURE.md)：四張圖看懂元件、一次寫入、一次讀取、加入一個成員。
 2. [帶讀](LEARNING_GUIDE.md)：跟著一筆 PUT 走過整個系統，附練習。
-3. [bug 教學](lessons/README.md)：開發中實際遇到的 21 個 bug。
+3. [bug 教學](lessons/README.md)：開發中實際遇到的 bug，一個一篇。
 4. [自問自答](FAQ.md) 與 [名詞表](GLOSSARY.md)：檢查自己懂了沒有。

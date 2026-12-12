@@ -8,6 +8,8 @@
 發現日期：2026-11-13　｜　發現方式：S2 步驟 4 完成後跑模擬器　｜　影響的版本：從未 commit 的中間狀態　｜
 修正：commit `a5023d7`（步驟 4 與 5 一起提交）
 
+S2 是本專案做「快照與 log 壓縮」的階段；文中的「步驟」與「§」編號都指它的規格 [SNAPSHOT_COMPACTION.md](../../SNAPSHOT_COMPACTION.md)（步驟列在 §12）。
+
 ## 1. 一句話說後果
 
 只要 log 開始被壓縮，遲早會有一個落後的 follower 需要 leader 已經丟掉的資料；這時候 leader 沒有任何東西可以送，
@@ -40,12 +42,12 @@ leader 為每個 follower 記一個 `next`：下一筆要從哪裡送起。
 docs/lessons/03-compaction-without-install-snapshot/repro.sh
 ```
 
-約 10 秒（第一次編譯較久）。它把目前的程式取出兩份到暫存目錄，結束時刪除。完整輸出在 [expected-output.txt](expected-output.txt)。
+約 10 秒（第一次編譯較久）。它從 tag `s2-snapshot-compaction-verified` 取出兩份程式到暫存目錄，結束時刪除。完整輸出在 [expected-output.txt](expected-output.txt)。
 
 **第 1 步：準備兩份程式。** 其中一份把 leader「改送快照」的那一行換回步驟 4 當時的樣子：
 
 ```rust
-// 現在的程式
+// 修正後的程式
 return self.send_snapshot_chunk(peer, effects);
 // 換回步驟 4 當時（還沒有 InstallSnapshot）
 unreachable!("log compaction is not enabled yet; entry {prev} was discarded")
@@ -147,7 +149,7 @@ sequenceDiagram
   依序送完後回到 AppendEntries；`append_entries_that_start_before_the_base_count_as_matching` 驗證 §9.4；
   `follower_installs_only_after_the_snapshot_is_durable` 驗證先落盤後回覆。
 - **模擬器**：1,000 個種子 × 10,000 個事件，壓縮頻率依種子分成「每筆都壓縮」、每 2、3、5、8 筆，以及不壓縮的對照組。
-  結果記在 `artifacts/reports/simulation.json`，連同它所對應的來源指紋。
+  結果記在 `artifacts/reports/simulation.json`（跑過完整驗收才會產生，不在版本控制內），連同它所對應的來源指紋。
 - **三個真實 process**：`tests/integration/test_snapshot.py::test_lagging_follower_catches_up_via_snapshot` 停掉一台 follower、
   寫入到 leader 已壓縮過它需要的位置，再把它啟動，確認它經由 InstallSnapshot 追上，且歷史通過線性一致性檢查。
 - **Mutation**：`s2_no_append_before_base_rule` 拿掉 §9.4 的處理，對應的測試會失敗。
@@ -173,9 +175,10 @@ sequenceDiagram
 
 **動手練習：讓模擬器替你找另一個缺口。**
 
-- 起點：`repro.sh` 建出的兩份副本做法。
-- 目標：在副本的 `crates/raft-core/src/lib.rs` 裡，把 §9.4 那段的條件 `if prev_log_index < base.index` 改成 `if false && prev_log_index < base.index`，
-  然後跑 `cargo test -p raft-core append_entries_that_start_before_the_base` 和 60 個種子的模擬。
+- 起點：用 `KEEP=1 docs/lessons/03-compaction-without-install-snapshot/repro.sh` 保留副本。最後一行會印出 `WORK=…`；進入那個目錄下的 `with/`（沒有改過的那一份）。
+- 目標：在 `crates/raft-core/src/lib.rs` 裡，把 §9.4 那段的條件 `if prev_log_index < base.index` 改成 `if false && prev_log_index < base.index`，
+  然後跑 `cargo test -p raft-core append_entries_that_start_before_the_base` 和 60 個種子的模擬
+  （`cargo run --release --locked -p raft-sim -- --seeds 60 --events 3000 --output sim.json`）。做完後整個 `WORK` 目錄可以刪掉。
 - 怎麼知道做對了：單元測試會失敗。先預測模擬器會不會失敗，再實際跑；解釋你看到的結果（提示：想想「卡住」和「違反不變量」的差別，以及模擬器檢查的是哪一種）。
 
 ## 10. 面試時怎麼講

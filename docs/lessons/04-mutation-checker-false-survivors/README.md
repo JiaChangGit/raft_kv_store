@@ -19,7 +19,7 @@ mutation 測試工具報告「有兩個故意植入的錯誤沒被測試抓到�
 
 **mutation 測試（突變測試）。** 測試通過，不代表它真的在檢查東西。mutation 測試的做法是：在程式的副本裡**故意植入一個錯誤**（例如把「先驗證再截斷」改成「先截斷再驗證」），
 然後跑指定的測試。測試失敗，叫做「抓到」（detected）；測試仍然通過，叫做「存活」（survived），代表這個測試擋不住這種錯誤。
-本專案的 `scripts/mutation_check.py` 有 25 個這樣的案例，驗收契約要求每一個都被抓到。
+本專案的 `scripts/mutation_check.py` 當時有 25 個這樣的案例（之後陸續增加），驗收契約要求每一個都被抓到。
 
 **錨點（anchor）。** 工具靠「在原始碼裡找到一段文字，換成另一段」來植入錯誤。這段要被換掉的原文就是錨點，它在檔案中必須剛好出現一次。
 
@@ -117,7 +117,7 @@ flowchart TD
 
 另外加了 `mutation_check.py 案例名稱 ...` 只跑指定案例的選項，方便修正後快速確認；這種部分執行的報告會標示 `partial`，不會覆寫驗收用的報告。
 
-判定的核心（`scripts/mutation_check.py`）：
+判定的核心（`scripts/mutation_check.py`，節錄）：
 
 ```python
 def classify(test, stdout, stderr):
@@ -137,10 +137,10 @@ def classify(test, stdout, stderr):
 
 ## 7. 怎麼證明修好了
 
-- `scripts/test_mutation_check.py` 有 6 個測試，涵蓋：一般的失敗；**這次實際觀察到的被切開輸出**，以及名稱只出現在失敗清單中的情況（同一個測試）；
-  名字相近的別的測試失敗（不能算數）；0 個測試被執行；編譯失敗；以及全部 25 個錨點在目前的程式中都剛好出現一次。
+- `scripts/test_mutation_check.py` 為這次修正加了 6 個測試，涵蓋：一般的失敗；**這次實際觀察到的被切開輸出**，以及名稱只出現在失敗清單中的情況（同一個測試）；
+  名字相近的別的測試失敗（不能算數）；0 個測試被執行；編譯失敗；以及全部錨點在目前的程式中都剛好出現一次。
 - 第 3 節的第 2a、3 步是確定性的：同一份真實輸出，舊規則判錯、新規則判對。
-- 修正後只跑那兩個案例：兩個都判為「抓到」。之後的完整執行（25 個案例）結果記在 `artifacts/reports/mutations.json`，它所對應的來源指紋也寫在裡面。
+- 修正後只跑那兩個案例：兩個都判為「抓到」。之後的完整執行（25 個案例）結果記在 `artifacts/reports/mutations.json`（跑過完整驗收才會產生，不在版本控制內），它所對應的來源指紋也寫在裡面。
 
 ## 8. 還沒解決的事
 
@@ -165,7 +165,15 @@ def classify(test, stdout, stderr):
 **動手練習：一個打錯字的測試名稱。**
 
 - 起點：在專案根目錄。
-- 目標：先預測：`cargo test -p kv-state older_sequence_after_newer_is_rejected_without_efect`（少了一個 f）會怎樣結束？舊規則與新規則各會怎麼判？再實際執行，並用 `classify` 判斷它的輸出。
+- 目標：先預測：`cargo test -p kv-state older_sequence_after_newer_is_rejected_without_efect`（少了一個 f）會怎樣結束？舊規則與新規則各會怎麼判？再實際執行，並用 `classify`（在 `scripts/mutation_check.py`）判斷它的輸出：
+
+  ```bash
+  T=older_sequence_after_newer_is_rejected_without_efect
+  cargo test -p kv-state "$T" >/tmp/typo.out 2>/tmp/typo.err; echo "cargo exit=$?"; cat /tmp/typo.out
+  python3 -c 'import sys; sys.path.insert(0, "scripts"); from mutation_check import classify
+print(classify(sys.argv[1], open("/tmp/typo.out").read(), open("/tmp/typo.err").read()))' "$T"
+  ```
+
 - 怎麼知道做對了：你能說出 cargo 的結束碼、執行了幾個測試，以及新規則給出的判定和理由。
 
 ## 10. 面試時怎麼講
@@ -180,6 +188,6 @@ def classify(test, stdout, stderr):
 
 **可能的追問**
 
-- *「mutation 測試的成本很高，值得嗎？」* 本專案只植入挑選過的錯誤（25 個），每個對應一條安全規則；它回答的是「這條規則有沒有測試在保護」，這比覆蓋率更直接。
+- *「mutation 測試的成本很高，值得嗎？」* 本專案只植入挑選過的錯誤（當時 25 個），每個對應一條安全規則；它回答的是「這條規則有沒有測試在保護」，這比覆蓋率更直接。
 - *「為什麼不用現成的 mutation 工具？」* 現成工具會產生大量隨機變異，難以對應到具體的安全規則；這裡需要的是「這條規則若被破壞，這個測試會不會失敗」。
 - *「怎麼避免錨點一直失效？」* 開始前全部檢查只是讓它早點報錯。更根本的做法是把錨點放在不常變動、語意明確的位置，或用語法層級的修改代替文字取代；目前沒有做。

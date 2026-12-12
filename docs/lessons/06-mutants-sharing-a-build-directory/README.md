@@ -34,7 +34,7 @@ mutation 測試會為每個案例複製一份程式、植入一個錯誤、再�
 docs/lessons/06-mutants-sharing-a-build-directory/repro.sh
 ```
 
-約 20 秒。它在暫存目錄建立兩份複本，結束時刪除。完整輸出在 [expected-output.txt](expected-output.txt)。
+約 10～20 秒。它從 tag `s3-read-index-verified` 取出程式，在暫存目錄建立兩份複本，結束時刪除。固定用這個 tag，是因為 S4 之後多數改由成員設定計算，`QUORUM` 常數和測試 `quorum_is_two_of_three` 都不在了。完整輸出在 [expected-output.txt](expected-output.txt)。
 
 **第 1 步：植入錯誤的複本。** `mutant` 把 `QUORUM` 改成 3，用共用的建置目錄編譯並執行 `quorum_is_two_of_three`：
 
@@ -114,7 +114,7 @@ S1、S2 的完整 mutation 執行都是這種共用方式。案例順序固定�
 只用少數案例的那幾次（S2 收尾時的兩個案例、S3 的五個案例）推論上沒有受到影響：前者兩個案例改的 crate 互不依賴，後者每個案例都改寫並重新編譯同一個 `raft-core`。
 這是推論，沒有逐一驗證。修正後重新執行的完整報告，才是第一份每個案例都隔離的證據。
 
-**附帶發現：一個不安全的預設值。** 讓這件事浮現的那行程式，本身也有問題：
+**附帶發現：一個不安全的預設值。** 讓這件事浮現的那行程式（S3 當時），本身也有問題：
 
 ```rust
 let confirmed = acks.get(QUORUM - 2).copied().unwrap_or(u64::MAX);
@@ -145,7 +145,7 @@ def cargo_test(work, test, package):
 
 - 第 3 節第 2、3 步是確定性的：同一份乾淨的複本，共用建置目錄時測試失敗，獨立建置目錄時通過。
 - 修正後再跑造成污染的那一對案例（`quorum_one` 之後接 `wal_skip_record_header_checksum`）：兩個都正確判定為「抓到」，對照組兩個測試都通過。
-- 修正後的完整 mutation 報告（`artifacts/reports/mutations.json`）記有 `"isolation"` 欄位、對照組的結果，以及它所對應的來源指紋。
+- 修正後的完整 mutation 報告（`artifacts/reports/mutations.json`，跑過完整驗收才會產生，不在版本控制內）記有 `"isolation"` 欄位、對照組的結果，以及它所對應的來源指紋。
 
 ## 8. 還沒解決的事
 
@@ -165,8 +165,16 @@ def cargo_test(work, test, package):
 
 **動手練習：修改時間的作用。**
 
-- 起點：`repro.sh` 的做法。
+- 起點：在專案根目錄用 `KEEP=1 docs/lessons/06-mutants-sharing-a-build-directory/repro.sh` 保留複本，把最後一行印出的 `WORK=…` 貼到 shell。這時 `$WORK/shared` 裡是 `mutant` 編譯出來的結果。
 - 目標：先預測，再實際做：在 `mutant` 用共用建置目錄編譯**之後**，才建立一份乾淨的複本，**不**保留舊的修改時間，然後用同一個共用建置目錄執行 `quorum_is_two_of_three`。cargo 會說 `Fresh` 還是 `Compiling`？測試會過嗎？
+
+  ```bash
+  mkdir "$WORK/clean2"
+  git archive s3-read-index-verified | tar -x -C "$WORK/clean2" --touch   # --touch：檔案時間是現在
+  (cd "$WORK/clean2" && CARGO_TARGET_DIR="$WORK/shared" cargo test -v --locked -p raft-sim --test foundation quorum_is_two_of_three 2>&1) \
+    | grep -E "(Fresh|Compiling) raft-protocol|^test "
+  ```
+
 - 怎麼知道做對了：你能說出結果，並解釋為什麼「不保留修改時間」只在特定的時間順序下才有效。
 
 ## 10. 面試時怎麼講

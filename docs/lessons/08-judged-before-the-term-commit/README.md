@@ -153,7 +153,7 @@ if index > self.commit_index {
   斷言 (1) 沒有附加任何設定 entry（2015 修正），(2) 請求**沒有**立刻得到答案，(3) NoOp commit 後變更完成。修正前在 (2) 失敗，訊息附上實際得到的答案。
 - `change_requests_are_checked_and_one_runs_at_a_time`：確認修正沒有把檢查拿掉。本任期已 commit 之後，log 中真的有未 commit 的設定（請求已取消、entry 還在）時，仍然回 `CHANGE_IN_PROGRESS`；commit 之後下一個變更才能進行。
 - Mutation 案例 `s4_judge_uncommitted_before_term_commit`：把「設定尚未 commit」的判斷搬回等待之前，上面第一個測試必須失敗。
-- 首次失敗的紀錄：2026-11-13 第一次執行 `cargo test -p raft-core` 時，`membership_tests.rs:471` 的斷言 "the request waits instead of failing" 失敗（當時的訊息還沒有附上答案；第 3 節的輸出是後來加上答案後重跑的）。
+- 首次失敗的紀錄：2026-11-13 第一次執行 `cargo test -p raft-core` 時，`membership_tests.rs` 第 471 行（當時的行號）的斷言 "the request waits instead of failing" 失敗（當時的訊息還沒有附上答案；第 3 節的輸出是後來加上答案後重跑的）。
 
 ## 8. 還沒解決的事
 
@@ -172,8 +172,9 @@ if index > self.commit_index {
 
 **動手練習：錯誤只存在於哪段時間？**
 
-- 起點：`repro.sh` 用的兩個版本（修正前與修正後），以及測試 `a_new_leader_waits_for_a_committed_entry_of_its_term`。
+- 起點：用 `KEEP=1 docs/lessons/08-judged-before-the-term-commit/repro.sh` 保留兩個版本（最後一行印出的 `WORK` 目錄下的 `before/` 與 `after/`），以及 `crates/raft-core/src/membership_tests.rs` 裡的測試 `a_new_leader_waits_for_a_committed_entry_of_its_term`。
 - 目標：寫一個測試的變形，先把 NoOp 送到節點 2 並把回覆送回 leader（`deliver_one(1, 2)`、`deliver_one(2, 1)`，讓 commit 推進），**之後**才送出移除請求。
+  注意：測試裡原本就有同樣的兩行，那一組送的是投票請求與投票；要在它後面再加一組，第二組送的才是 NoOp。
   預測兩個版本各會怎麼回覆，再實際執行。
 - 怎麼知道做對了：你能說出兩個版本在這個變形下是否有差別、為什麼；和解答的實測結果比對。
 

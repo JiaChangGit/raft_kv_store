@@ -23,10 +23,12 @@
 | `crates/raft-core/src/tests.rs` 的 `replicated_get_linearizable` | 直接對 core 提出一個 Get 命令 | 有效：它測的是 core 能把任何命令當成一般 entry 複製；但節點已不這樣用，驗收契約的對照表已註明 |
 | `crates/raft-transport/src/lib.rs` 的 frame 測試 | 一個需要被編碼的訊息內容 | 有效：與讀取語意無關 |
 | `tests/integration/test_faults.py::test_heal_recovers_and_converges` | 用 GET 回覆的 `committed_index` 等待所有節點套用 | 有效：S3 起那是 leader 讀取時已套用到的 index，仍不小於先前寫入的 index |
-| `tests/integration/test_wal_corruption.py`、`test_snapshot.py` 的三個測試 | 同上，等待某個節點追上 | 有效，理由同上 |
+| `tests/integration/test_wal_corruption.py` 的測試，`test_snapshot.py` 裡三處 GET | 同上，等待某個節點追上 | 有效，理由同上 |
 | `tests/integration/test_durability_runtime.py::test_all_nodes_restart_relearn_commit_before_serving` | 重啟後讀取，確認資料還在 | 有效，而且更直接：ReadIndex 要先 commit 本任期 entry 才回覆，正是「重新得知 commit 才服務」 |
 | `tests/integration/test_faults.py::test_partitioned_leader_cannot_commit_or_read` | 被孤立的 leader 不能回覆讀取 | 有效：S3 之後它因為無法取得多數確認而逾時 |
 | `tests/integration/test_randomized.py`、`test_client_retry.py` | 讀取結果是否正確 | 有效：仍檢查讀到的值，並交給線性一致性檢查器 |
 | `tools/benchmark.py` | 量測 Put/Get 的延遲 | 仍可執行，但**數字的意義變了**：GET 不再寫磁碟。比較 S3 前後的 benchmark 報告時要注意 |
+
+起點的 `grep` 現在還會列出後來才寫的檔案（`test_read_index.py`、`test_membership.py`、`test_performance.py`、`test_cluster_identity.py`、`tools/soak.py` 等），它們是 S3 或之後才寫的，寫的時候就已經知道 GET 不寫 log，所以不在上表。
 
 結論：除了本篇的測試，沒有找到其他失效的測試；benchmark 的數字需要重新解讀。這是逐一閱讀後的判斷，不是自動檢查的結果。
