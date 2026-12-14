@@ -6,11 +6,13 @@
 這份文件不需要先懂 Raft；看不懂的名詞（leader、term、voter 等）查 [名詞表](GLOSSARY.md)。
 
 這些步驟在作者的機器上實際執行過：Windows 上的 WSL2、Ubuntu 26.04、Rust 1.99.1、Python 3.14.4（2026-11-17）。
-「安裝工具」那一節的 `apt` 與 rustup 命令沒有在一台全新的系統上重做過，其他步驟都在一份全新的 clone 上跑過。
+2026-12-15 在作者的 WSL2 機器上，以一般使用者在兩個空容器中重新照第 2～5 節操作：Ubuntu 26.04（Python 3.14.4）與 Debian 12（Python 3.11.2）。
+兩個容器共用主機核心，不是第二台實體機器。
+建置、測試與三台節點的結果都和這裡寫的一樣；只有 `ss` 這個命令當時沒有裝到，`iproute2` 是那之後補進第 2 節的。第 6 節沒有在新系統上執行。
 
 ## 1. 需要什麼
 
-- **Linux。** 開發用的是 WSL2 的 Ubuntu；一般的 Ubuntu 或 Debian 也應該可以（沒有試過）。macOS 與 Windows 原生環境沒有試過。
+- **Linux。** 開發用的是 WSL2 的 Ubuntu；Ubuntu 26.04 與 Debian 12 已在作者 WSL2 主機的空容器中試過。macOS 與 Windows 原生環境沒有試過。
 - **專案要放在 Linux 自己的檔案系統。** 在 WSL 裡就是家目錄底下，例如 `~/src/`。不要放在 `/mnt/c/...`：
   那是 WSL 經由網路檔案協定（9P）存取的 Windows 磁碟，`fsync` 很慢，而這個專案每次寫入都要 `fsync`。
 - **磁碟空間至少 3 GB**（一次建置約 2 GB）；要跑完整驗收與全部教學的重現，預留 6 GB。記憶體 8 GB 的機器跑完整驗收沒有問題。
@@ -19,11 +21,12 @@
 
 ```bash
 sudo apt update
-sudo apt install -y build-essential git curl python3 python3-venv
+sudo apt install -y build-essential git curl python3 python3-venv iproute2
 ```
 
 - `build-essential`：C 編譯器與連結器，Rust 編譯時需要。
 - `python3-venv`：建立 Python 虛擬環境用。測試工具與 client 工具是 Python 寫的。
+- `iproute2`：提供 `ss`，用來確認連接埠是否已被佔用。
 
 安裝 Rust 的版本管理工具 rustup：
 
