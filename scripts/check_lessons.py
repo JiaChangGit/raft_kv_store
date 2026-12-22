@@ -23,7 +23,7 @@ SECTIONS = [
     "怎麼證明修好了",
     "還沒解決的事",
     "自我檢查與練習",
-    "面試時怎麼講",
+    "講給別人聽",
 ]
 DIRECTORY = re.compile(r"^(\d\d)-[a-z0-9]+(?:-[a-z0-9]+)*$")
 STATUS = re.compile(r"^狀態：(草稿|完成)\s*$", re.MULTILINE)

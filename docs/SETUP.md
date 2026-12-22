@@ -127,7 +127,7 @@ Put 回 `"status": "OK", "result": null`（`null` 表示 x 原本沒有值）；
 
 ## 6. 完整驗收
 
-驗收把所有測試、mutation 測試、1,000 個種子的模擬、讀寫的效能量測，依 `acceptance/final.json` 的階段順序全部跑一遍，在作者的機器上約 45 分鐘：
+驗收把所有測試、mutation 測試、1,000 個種子的模擬、讀寫的效能量測，依 `acceptance/final.json` 的階段順序全部跑一遍，在作者的機器上約 64 分鐘：
 
 ```bash
 bash scripts/final_acceptance.sh

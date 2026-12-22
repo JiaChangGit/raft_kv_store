@@ -349,7 +349,7 @@ python3 scripts/mutation_check.py   # 全部植入測試，約需數分鐘
 - 怎麼知道做對了：至少 `every_single_bit_flip_fails_closed_unchanged` 與 `reproduced_length_corruption_fails_closed_unchanged`
   會失敗。看失敗訊息裡第一個被接受的是「第幾個 byte 的第幾個 bit」，對照規格的位元組配置，說出它是哪個欄位、為什麼偏偏是它先出事。
 
-## 10. 面試時怎麼講
+## 10. 講給別人聽
 
 **兩分鐘版本**
 

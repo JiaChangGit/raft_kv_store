@@ -130,7 +130,7 @@ cargo test -p raft-core wiped
 
 解答在 [answers.md](answers.md)。
 
-## 10. 面試時怎麼講
+## 10. 講給別人聽
 
 **兩分鐘版本**
 

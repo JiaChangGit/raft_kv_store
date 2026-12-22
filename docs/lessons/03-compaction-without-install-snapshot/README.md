@@ -181,7 +181,7 @@ sequenceDiagram
   （`cargo run --release --locked -p raft-sim -- --seeds 60 --events 3000 --output sim.json`）。做完後整個 `WORK` 目錄可以刪掉。
 - 怎麼知道做對了：單元測試會失敗。先預測模擬器會不會失敗，再實際跑；解釋你看到的結果（提示：想想「卡住」和「違反不變量」的差別，以及模擬器檢查的是哪一種）。
 
-## 10. 面試時怎麼講
+## 10. 講給別人聽
 
 **兩分鐘版本**
 

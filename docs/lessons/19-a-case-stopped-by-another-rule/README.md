@@ -156,7 +156,7 @@ flowchart TD
 - 目標：改成刪掉 `|| entry.term == 0` 這條規則，分別在 S5 與目前的程式上跑 `invalid_deltas_are_refused_without_writing`。先推論結果，再實際執行。
 - 怎麼知道做對了：推論和實測一致，並說得出 S5 的 `term 0 entry` 案例是被哪一條規則擋下的；和解答比對。
 
-## 10. 面試時怎麼講
+## 10. 講給別人聽
 
 **兩分鐘版本**
 

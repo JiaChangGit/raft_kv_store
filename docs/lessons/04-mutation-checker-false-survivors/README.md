@@ -176,7 +176,7 @@ print(classify(sys.argv[1], open("/tmp/typo.out").read(), open("/tmp/typo.err").
 
 - 怎麼知道做對了：你能說出 cargo 的結束碼、執行了幾個測試，以及新規則給出的判定和理由。
 
-## 10. 面試時怎麼講
+## 10. 講給別人聽
 
 **兩分鐘版本**
 

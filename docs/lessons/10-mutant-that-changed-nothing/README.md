@@ -160,7 +160,7 @@ flowchart LR
   `cd /tmp/lesson10 && cargo test --no-fail-fast -p raft-protocol -p raft-core`。少了 `--no-fail-fast`，cargo 在第一個失敗的 crate 就停，你只會看到一部分。
 - 怎麼知道做對了：你能說出哪些測試失敗、它們各自在檢查什麼；和解答的實測結果比對。
 
-## 10. 面試時怎麼講
+## 10. 講給別人聽
 
 **兩分鐘版本**
 

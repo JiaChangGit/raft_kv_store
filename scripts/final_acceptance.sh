@@ -9,7 +9,7 @@
 # (session end, WSL restart) continues where it stopped when started again with the same OUT.
 # The source fingerprint is recorded at the first start; if a fingerprinted file changes
 # afterwards the script stops, because every report and receipt would then describe another
-# source. Start over with a new OUT in that case. It took about 45 minutes on one WSL machine.
+# source. Start over with a new OUT in that case. It took about 64 minutes on one WSL machine.
 set -u
 ROOT="$(cd -- "$(dirname -- "$0")/.." && pwd)"
 OUT="${OUT:-artifacts/final-acceptance}"

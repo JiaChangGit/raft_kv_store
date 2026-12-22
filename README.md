@@ -4,100 +4,89 @@
 
 [中文版](README.zh-TW.md)
 
-A key-value store replicated with Raft, written from scratch in Rust as a learning and portfolio project.
-Raft is a consensus algorithm: it lets a few machines agree on the order of updates, so the store keeps accepting writes while a majority is alive and never returns contradictory reads.
+Data kept on one computer is gone when that computer breaks. Data kept on three raises another question: **when they disagree, which one is right?** This project is a small database, written from scratch in Rust, that lives on several machines and uses a set of rules called Raft to make them always tell the same story. If one of three breaks, reading and writing go on.
 
-What this implementation does:
-- One Raft group of up to seven nodes; membership changes one server at a time.
-- Snapshots and log compaction.
-- Linearizable reads through ReadIndex.
-- Group commit: the writes that arrive together share one sync to disk.
-- The same `raft-core` runs inside a deterministic simulator and inside the real TCP nodes.
-- It recognizes a node that comes back with a wiped data directory and a node bootstrapped into another cluster; their votes and acknowledgements do not count.
+For the design decisions and the test results, read the [key-points report](docs/KEY_POINTS.en.md).
 
-Most documents under `docs/` are in Traditional Chinese; [docs/GLOSSARY.md](docs/GLOSSARY.md) explains every term they use.
+## Picture three clerks with three ledgers
 
-## What it does, stage by stage
-
-| Stage | Added | Specification |
-|---|---|---|
-| V1 | Three fixed nodes: election, replication, commit, a write-ahead log, crash recovery, client deduplication, a deterministic simulator, fault-injecting proxies | [V1 report](docs/IMPLEMENTATION_REPORT.md) (historical) |
-| S1 | WAL format 2: checksummed record headers, a file header, safe handling of a torn tail | [STORAGE_FORMAT_V2](docs/STORAGE_FORMAT_V2.md) |
-| S2 | Snapshots, log compaction, chunked InstallSnapshot | [SNAPSHOT_COMPACTION](docs/SNAPSHOT_COMPACTION.md) |
-| S3 | ReadIndex: a GET no longer enters the log | [READ_INDEX](docs/READ_INDEX.md) |
-| S4 | Membership changes one server at a time; node IDs 1–7; the membership configuration lives in the log | [MEMBERSHIP](docs/MEMBERSHIP.md) |
-| S5–S6 | Group commit, batched replication, writing only what changed; fixes from an independent review | [PERFORMANCE](docs/PERFORMANCE.md) |
-| S9 | Documents, diagrams and a licence for publication, and a full acceptance rerun from scratch | — |
-| S10 | A final review: three defects and one robustness problem fixed, tests for 12 checks that no test guarded, a broken demo and two broken lesson scripts repaired | [DEVELOPMENT](docs/DEVELOPMENT.md) |
-| S12 | Tests for the last four unguarded checks that S10 left open | [DEVELOPMENT](docs/DEVELOPMENT.md) |
-| S16 | Continuous integration on GitHub Actions, running the same steps as the clean rebuild | [DEVELOPMENT](docs/DEVELOPMENT.md) |
-| S17 | Cluster and storage IDs that detect a wiped member and a second bootstrap; a linearizability checker for tens of thousands of operations; a one-hour soak test; an independent review of S1 | [CLUSTER_IDENTITY](docs/CLUSTER_IDENTITY.md), [LONG_RUN_CHECKS](docs/LONG_RUN_CHECKS.md) |
-
-[docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) explains the order of the stages, what was deliberately left out and what each review found.
-
-## Architecture
+A shop has three clerks. Each keeps a ledger, and the three must stay identical. They first choose one clerk to be on duty, and every customer goes to that one. The clerk on duty writes the entry down and asks the other two to copy it. **Once two ledgers have it, the entry counts.**
 
 ```mermaid
----
-config:
-  look: neo
----
-flowchart LR
-    C["client tools"] -->|"TCP frame"| N["raft-node"]
-    N -->|"Event"| R["raft-core"]
-    R -->|"Effect"| N
-    N -->|"save_delta"| S["raft-storage"]
-    N -->|"apply"| K["kv-state"]
-    N <-->|"frame"| T["transport"]
-    M["raft-sim"] -->|"same Core"| R
-    X["cluster.py"] -->|"processes, faults"| N
-    R -.->|"types"| P["protocol"]
+flowchart TB
+    C["① customer: set x to A"] --> L["② clerk on duty (leader)<br/>writes it in its own ledger"]
+    L --> F1["③ clerk 2<br/>copies it, then reports"]
+    L --> F2["③ clerk 3<br/>copies it, then reports"]
+    F1 --> M["④ two ledgers have it<br/>the entry counts"]
+    M --> R["⑤ tell the customer: done"]
 ```
 
-`raft-core` is pure: it takes an `Event` and returns ordered `Effect`s, and never touches the clock, the network or the disk.
-In `raft-node`, one actor thread owns the core, the WAL and the state machine; other threads only move frames and events.
-A write follows this path on the leader:
+1. Every request goes to the clerk on duty, who decides the order, so there is only one order.
+2. The entry goes into that clerk's own ledger first. The ledger is on disk and is still there after a restart.
+3. The other two write it into theirs, and report only when it is written.
+4. With two of three ledgers done, the entry counts; nobody waits for the slowest one.
+5. Only now is the customer told that it worked.
 
-```mermaid
----
-config:
-  look: neo
----
-sequenceDiagram
-    participant C as client
-    participant A as leader actor
-    participant R as leader core
-    participant W as leader WAL
-    participant F as follower
-    participant K as KV
-    C->>A: PUT frame
-    A->>R: ProposeBatch
-    R-->>A: Persist, then Send
-    A->>W: save_delta
-    W-->>A: synced
-    A->>R: persisted
-    A->>F: AppendEntries
-    Note over F: syncs before replying
-    F-->>A: AppendResponse
-    A->>R: Message
-    R-->>A: Apply
-    A->>K: apply
-    A-->>C: OK and old value
-```
+If the clerk on duty disappears, the other two choose a new one. A clerk whose ledger is behind cannot be chosen, so an entry that counted is still there. A single clerk left alone stops accepting writes, because it cannot tell whether the others have already chosen someone else.
 
-[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) has four diagrams (components, a write, a ReadIndex read, adding a member), each with the files and functions it was traced from.
+## Try it
 
-## Quick start
-
-You need Linux (developed on WSL2 Ubuntu, with data on ext4), Rust through rustup (the version is pinned in `rust-toolchain.toml`) and Python 3.
-[docs/SETUP.md](docs/SETUP.md) goes from installing the tools to a running cluster, with what to expect at each step and common errors (in Chinese).
-Run everything from the repository root. If `cargo` is not on your PATH (common in non-login shells), run `. "$HOME/.cargo/env"` first.
+You need Linux (WSL2 is fine), Python 3 and Rust installed through rustup. [docs/SETUP.md](docs/SETUP.md) walks through the installation (in Chinese).
 
 ```bash
+git clone https://github.com/JiaChangGit/raft_kv_store.git
+cd raft_kv_store
 python3 -m venv .venv
 .venv/bin/python -m pip install -r requirements-dev.txt
 cargo build --workspace --locked
+.venv/bin/python -m tools.learning_demo --output-dir artifacts/runs/my-first-demo
 ```
+
+If `cargo` is not found, run `. "$HOME/.cargo/env"` first. The last line is a demo; it took about 2 seconds on the author's machine. It does this:
+
+1. Start three nodes and let them choose a leader.
+2. Write `lesson-x=A` and read it back.
+3. Kill the leader.
+4. Wait until the other two have a new leader, and read again: still `A`.
+5. Restart the killed node and wait until it has caught up.
+
+It ends by printing the path of a `result.json`; `"status": "PASS"` inside means that every step went as expected. Use a new folder name for another run. [docs/HANDS_ON.md](docs/HANDS_ON.md) explains where each number comes from (in Chinese).
+
+## Three things that are easy to get wrong
+
+**Say "written" only after it is written.** A node that reports before its disk has the entry can lose it in a crash while the others still count on it.
+
+**A read must check that the leader is still the leader.** When the network splits, the old leader may not know that the others have chosen a new one. Before it answers, it asks a majority.
+
+**A clerk with a blank ledger is not the same clerk.** It has forgotten its votes; voting again under its old name can elect a leader that lacks data. This project gives each data directory its own number and recognizes the case.
+
+## Words
+
+| Word | In plain terms |
+|---|---|
+| node | one of the machines; one clerk |
+| leader, follower | the one on duty, and the ones that copy |
+| term | which turn of duty it is; every election adds one |
+| log | the ledger, entry after entry in order |
+| commit | a majority has it, so the entry counts |
+| WAL | the file on disk that is written first and used to recover after a restart |
+| snapshot | the current result, saved so that old pages of the ledger can go |
+
+## What to read next
+
+Most documents are in Traditional Chinese; the [glossary](docs/GLOSSARY.md) explains every term they use.
+
+1. [Hands on](docs/HANDS_ON.md): every step and number of the demo above.
+2. [Architecture](docs/ARCHITECTURE.md): the parts of the program, one write and one read, in four diagrams.
+3. [Guided reading](docs/LEARNING_GUIDE.md): one write through the whole program.
+4. [Bug lessons](docs/lessons/README.md): 24 bugs met while building it, each of which you can reproduce.
+5. [Questions and answers](docs/FAQ.md): 27 questions to check your understanding.
+
+[docs/README.md](docs/README.md) lists every document, and [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) says what each stage added and why.
+
+## Starting the three nodes yourself
+
+Run everything from the repository root.
 
 Start three nodes, each in its own terminal. Only node 1 bootstraps, and only once for the whole cluster; the others start empty.
 `--bootstrap` acts only on an empty data directory, so keeping it on a restart is harmless. The nodes keep printing JSON log lines; redirect them to a file if you like.
@@ -131,48 +120,10 @@ A second node started with `--bootstrap` becomes another cluster; `add` replies 
 Restoring a data directory from an old backup is not detected; do not do it.
 [docs/HANDS_ON.md](docs/HANDS_ON.md) runs an election, a write, killing the leader and restarting it with one command, and explains where each number comes from (in Chinese).
 
-## Verification
-
-| What | How |
-|---|---|
-| Unit and integration tests | `cargo test --workspace`, `.venv/bin/python -m pytest -q tests` |
-| Lints | `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings` |
-| Simulation | 1,000 seeds (a seed fixes every random choice, so a run can be repeated exactly) × 10,000 events, checking invariants, conditions that must hold at every step, such as at most one leader per term. Since S17 it also wipes nodes and bootstraps second clusters |
-| Crashes | failpoints (test switches that make a process stop itself at a chosen point) between writing, syncing, acknowledging, committing, applying and replying; real processes killed with SIGKILL and restarted on the same data |
-| Network faults | proxies that drop, delay, duplicate and reorder whole frames; histories checked for linearizability, of tens of thousands of operations since S17 |
-| Soak test | three nodes reading and writing for one hour under seven rotating faults: 343,833 operations, 466 faults (leader isolated 67, follower isolated 66, partition 67, SIGKILL and restart 66, faulty link 67, node 4 added or removed 66, follower wiped, removed and added back 67); the whole history passes the check. Acceptance runs a 90-second version |
-| Mutation testing | 91 planted bugs, each run in an isolated copy; every one must make a test fail |
-| Lesson reproductions | the reproduction script of each of the 24 bug lessons still runs and reaches the saved conclusion (`bash scripts/run_lesson_repros.sh`) |
-| CI | every push to main and every pull request runs format, clippy, the Rust tests, the Python tests and the client demo on GitHub Actions, the same steps as `scripts/clean_rebuild.py`; the simulation, benchmarks and mutation tests stay in the full acceptance |
-| Acceptance contract | 19 phases in `acceptance/final.json`, run by `scripts/verify_gate.py`. P00–P08 are the nine phases of the original specification; S1–S6, S10, S12, S16 and S17 added P10–P19, one each. P09 is not used |
-
-Each phase that passes leaves a receipt (a file recording the commands, the results and the source fingerprint) under `artifacts/`, which is not under version control.
-`.venv/bin/python scripts/status.py` shows the latest result of each phase and whether it matches the current source.
-`bash scripts/final_acceptance.sh` reruns everything from the mutation tests to P19; it can resume after an interruption and stops if a source file changes. It took about 45 minutes on the author's machine at S16; S17 added nine mutation cases and the 90-second soak.
-The latest tag, `s18-lessons-followed-verified`, is created only after every phase passed on the exact source of that commit.
-
-## What is not verified
-
-- There is no formal proof, of Raft or of this code.
-- The soak test ran once, for one hour, on one WSL machine; the test program decides when faults happen, unsynchronized with the nodes' internal steps.
-- The simulator's administrator sends one membership change at a time, and each seed has 64 client operations.
-- S1 and S17 were reviewed by someone who did not write them, but only in pieces, because the review tool could read only part of the code at a time; no review read the whole storage layer or the whole change at once ([review record](docs/INDEPENDENT_REVIEW_S1_S17.md), in Chinese).
-- The bug lessons are drafts: an AI reader new to the project followed all of them from a fresh clone, and what stopped it was fixed; no person has done so yet.
-- SIGKILL is not a power failure; a successful `sync_all` is trusted to mean the data is on disk.
-- Restoring a data directory from an old backup is not detected: the storage ID is unchanged, and the node forgets the votes and entries after the backup.
-- Performance numbers come from one WSL machine and say nothing about other hardware.
-- The diagrams were checked only as Mermaid source; no renderer works on the author's machine.
-
-## Documents
-
-In this order: [setup](docs/SETUP.md), [architecture](docs/ARCHITECTURE.md), [one PUT through the whole system](docs/LEARNING_GUIDE.md) and the [bug lessons](docs/lessons/README.md).
-[docs/FAQ.md](docs/FAQ.md) has questions to check your understanding. [docs/README.md](docs/README.md) sorts every document into four groups: current guides, specifications, records and historical versions.
-Records keep the paths of the author's machine as they were written.
-
 ## About AI tools
 
 Most of the code, tests and documents were written by AI coding assistants under the author's direction. The author set the scope, approved the specification of every stage, spot-checked results and approved every outward action (push, release).
-Correctness does not rest on the writer's word: every feature has to pass the tests and acceptance listed above, and each of the three independent reviews was done by a reviewer who had not worked on the part under review, except for S1 (see below).
+Correctness does not rest on the writer's word: every feature has to pass the tests and acceptance listed in the report, and each of the three independent reviews was done by a reviewer who had not worked on the part under review, except for S1 (see the [key-points report](docs/KEY_POINTS.en.md#what-is-not-verified)).
 
 ## Licence
 

@@ -193,7 +193,7 @@ if next.term < found.base.term {
 - 目標：先預測 `cargo test -p raft-sim --test invariants simulation_randomized_invariants` 會通過還是失敗、訊息是什麼，再實際執行。
 - 怎麼知道做對了：和解答裡的實際輸出比對，並說出那個斷言是為了防止什麼。
 
-## 10. 面試時怎麼講
+## 10. 講給別人聽
 
 **兩分鐘版本**
 

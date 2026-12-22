@@ -5,7 +5,7 @@
 #
 # Not run here: the 1,000-seed simulation, the benchmarks and the mutation
 # tests. They belong to the full acceptance (bash scripts/final_acceptance.sh,
-# about 45 minutes), which is run before every verified tag.
+# about an hour), which is run before every verified tag.
 name: CI
 on:
   push:

@@ -14,6 +14,7 @@
 | 文件 | 內容 |
 |---|---|
 | [SETUP.md](SETUP.md) | 從零開始：安裝工具、建置、跑測試、啟動三台的叢集、完整驗收、常見問題 |
+| [KEY_POINTS.md](KEY_POINTS.md)、[英文版](KEY_POINTS.en.md) | 重點報告：設計決定、效能的前後對照、驗證了什麼、沒有驗證什麼 |
 | [ARCHITECTURE.md](ARCHITECTURE.md) | 元件、一次寫入與一次讀取的流程、成員變更；附 Mermaid 圖與對照的程式位置 |
 | [LEARNING_GUIDE.md](LEARNING_GUIDE.md) | 帶讀：跟著一筆 PUT 走完整個系統，附練習 |
 | [HANDS_ON.md](HANDS_ON.md) | 實際操作：一行命令跑完選舉、寫入、終止 leader、恢復，並解釋每個數字 |

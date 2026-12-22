@@ -163,7 +163,7 @@ cargo test -p raft-storage opens_racing_to_create_the_same_parent_all_succeed
 
 解答在 [answers.md](answers.md)。
 
-## 10. 面試時怎麼講
+## 10. 講給別人聽
 
 下面是以作者的口吻寫的講稿，「我」指作者；你可以換成自己的經驗。
 
