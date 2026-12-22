@@ -171,3 +171,7 @@ README「沒有驗證的事」原本有三條在這裡處理：真實 process �
 這次整批移出（原文在 tag `v1-baseline-verified-20261112`），驗收也不再核對那三份檔案的雜湊。
 順便改了寫著舊介面的文件：[core 與 executor 的契約](API_CONTRACT.md)、[commit 規則](COMMIT_RULE_REVIEW.md)、[故障排程](FAULT_SCHEDULE_FORMAT.md)，
 以及驗收契約裡還寫著「清空資料目錄、第二次引導偵測不到」的一條限制（S17 起偵測得到）。節點的程式沒有改動。
+
+這次的驗收在新的工作目錄裡跑，停在階段 07：階段 07、08 要的兩份報告只存在作者平常的目錄裡，是 11 月留下的，
+`scripts/final_acceptance.sh` 從來沒有產生過它們。也就是說，照 [從零開始](SETUP.md) 的命令在全新的 clone 上跑不完。
+現在由腳本自己產生。

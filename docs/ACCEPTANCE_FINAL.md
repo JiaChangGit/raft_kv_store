@@ -44,7 +44,9 @@ bash scripts/run_phase.sh 03                  # 只跑到某一階段（需前�
 階段 11 另外要求 `artifacts/reports/simulation.json`，規則相同。一個階段可以要求多份報告（契約中以陣列表示）。
 
 被後續階段取代的測試記在契約的 `replaced_tests`，寫明由哪個測試取代與理由；`scripts/test_verify_gate.py` 檢查被取代的測試不再列出、
-取代它的測試仍在某個階段執行。階段 07 的 `verification.json` 是 v1 時期產生的報告，契約只檢查其格式；目前模擬器的結果以階段 11 的報告為準。
+取代它的測試仍在某個階段執行。階段 07 的 `verification.json` 與階段 08 的 `benchmark.json` 沿用 v1 的檔名，契約只檢查格式。
+2026-12-22 起由 `scripts/final_acceptance.sh` 產生：前者就是階段 11 的那份模擬報告，後者是一次短的效能量測。
+在那之前腳本沒有產生它們，用的是作者機器上 11 月留下的檔案，所以在全新的 clone 上會停在階段 07。
 
 receipt 位於 `artifacts/acceptance-final/`：`phase-XX.last-attempt.json` 是最近一次嘗試，
 `phase-XX.json` 只在通過時更新。判斷現況請看前者與 `status.py` 的 `current source` 標示。

@@ -53,6 +53,11 @@ step mutation "$PY" scripts/mutation_check.py
 step simulation "$PY" scripts/simulation_report.py
 step read_benchmark "$PY" scripts/read_benchmark.py
 step write_benchmark "$PY" scripts/write_benchmark.py
+# Phases 07 and 08 ask for two reports under their v1 names. Until 2026-12-22 nothing here wrote
+# them, so this script passed only where the files from November were still lying around.
+# 07 takes the campaign that ran above; 08 takes a short run of the v1 benchmark.
+step verification_report cp artifacts/reports/simulation.json artifacts/reports/verification.json
+step v1_benchmark "$PY" -m tools.benchmark --directory "$OUT/v1-benchmark-$(date +%H%M%S)" --output artifacts/reports/benchmark.json --samples 12
 for n in $("$PY" -I -c "import json;print(' '.join(sorted(json.load(open('acceptance/final.json'))['phases'])))"); do
   step "phase_$n" "$PY" scripts/verify_gate.py "$n"
 done
