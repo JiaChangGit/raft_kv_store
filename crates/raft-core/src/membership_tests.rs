@@ -567,7 +567,7 @@ fn a_new_leader_waits_for_a_committed_entry_of_its_term() {
 }
 
 /// The first counterexample of the 2015 raft-dev post, step by step
-/// (docs/reference/raft-notes.md): C = {1,2,3,4}; S1 adds S5 with D = {1..5}
+/// (docs/RAFT_NOTES.md): C = {1,2,3,4}; S1 adds S5 with D = {1..5}
 /// that reaches S5 only; S2 then wins and removes S1 with E = {2,3,4}, whose
 /// messages reach S3 only; S1 comes back with the votes of S4 and S5.
 #[test]

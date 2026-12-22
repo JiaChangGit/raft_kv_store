@@ -66,7 +66,7 @@ actor 執行完一整串 effect 才處理下一個事件，所以在事件與事
 
 ## 對照論文
 
-主要的來源是 [Raft 論文擴充版](https://raft.github.io/raft.pdf)，成員變更、快照與唯讀請求見 Ongaro 的博士論文；章節對照在 [論文筆記](reference/raft-notes.md)。
+主要的來源是 [Raft 論文擴充版](https://raft.github.io/raft.pdf)，成員變更、快照與唯讀請求見 Ongaro 的博士論文；章節對照在 [論文筆記](RAFT_NOTES.md)。
 
 | 論文的規則 | 在程式裡 | 反過來想：少了它會怎樣 |
 |---|---|---|

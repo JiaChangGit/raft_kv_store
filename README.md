@@ -166,7 +166,7 @@ The latest tag, `s18-lessons-followed-verified`, is created only after every pha
 ## Documents
 
 In this order: [setup](docs/SETUP.md), [architecture](docs/ARCHITECTURE.md), [one PUT through the whole system](docs/LEARNING_GUIDE.md) and the [bug lessons](docs/lessons/README.md).
-[docs/FAQ.md](docs/FAQ.md) has questions to check your understanding. [docs/README.md](docs/README.md) sorts every document into five groups: current guides, specifications, records, historical versions and original materials.
+[docs/FAQ.md](docs/FAQ.md) has questions to check your understanding. [docs/README.md](docs/README.md) sorts every document into four groups: current guides, specifications, records and historical versions.
 Records keep the paths of the author's machine as they were written.
 
 ## About AI tools

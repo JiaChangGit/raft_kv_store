@@ -72,7 +72,7 @@
 | 叢集編號（cluster UID） | 引導時隨機產生的 64 位元數字，整個叢集共用，放在每個訊息裡。帶著別的叢集編號的訊息一律丟棄；新節點從第一個聯絡它的 leader 學到。和固定字串 `cluster_id`（`raft-kv-v1`，表示程式與協定版本）是兩回事 | `node.meta` 的 `cluster_uid`；[叢集身分](CLUSTER_IDENTITY.md) |
 | 資料目錄編號（storage ID） | 一個資料目錄第一次初始化時隨機產生的 64 位元數字。清空資料再啟動，就是新的編號。成員設定記下每個投票成員加入時的編號 | `node.meta` 的 `storage_id`、`StorageIds` |
 | 過期成員（stale member） | 設定裡有它的編號，但它現在的資料目錄編號和設定記下的不同：加入後資料被清空過。它的票與確認都不算，它自己也不參選；移除再加入就恢復 | 狀態查詢的 `stale_members`；教學 22 |
-| 2015 年的修正 | 單步變更原本有一個反例，Ongaro 在 2015 年的 raft-dev 郵件補上規則：leader 要先在本任期 commit 一筆 entry，才能開始成員變更 | 教學 08；[論文筆記](reference/raft-notes.md) |
+| 2015 年的修正 | 單步變更原本有一個反例，Ongaro 在 2015 年的 raft-dev 郵件補上規則：leader 要先在本任期 commit 一筆 entry，才能開始成員變更 | 教學 08；[論文筆記](RAFT_NOTES.md) |
 | PreVote、learner、leader transfer | 其他常見的擴充：選舉前先試探、不投票的追趕節點、主動交出 leader。這個專案都不做 | — |
 
 ## 效能

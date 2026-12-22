@@ -80,7 +80,7 @@ if self.voters().contains(from) && self.storage_ids().of(from) != message.storag
 
 ## 5. 為什麼嚴重
 
-這違反 Raft 的 Leader Completeness（論文 §5.4，見 [論文筆記](../../reference/raft-notes.md)）：一筆 entry 一旦 commit，之後每一任 leader 都必須有它。
+這違反 Raft 的 Leader Completeness（論文 §5.4，見 [論文筆記](../../RAFT_NOTES.md)）：一筆 entry 一旦 commit，之後每一任 leader 都必須有它。
 
 壞結局：client 寫入 x=1，叢集回覆 OK（已 commit，在第 82 筆）。節點 1 當選後，它的 log 只到 81，會把自己的 log 複製給其他節點，覆蓋掉第 82 筆以後的 entry。client 再讀 x，讀到的是舊值：一個已經回覆成功的寫入消失了。
 

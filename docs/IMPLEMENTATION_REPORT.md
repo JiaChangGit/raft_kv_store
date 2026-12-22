@@ -5,8 +5,7 @@
 ## 成果與來源
 
 固定三個Linux process、IDs1/2/3、quorum2、一個Raftgroup。七個Rustcrates的責任見
-[README](../README.md)。原始三份Markdown未改，來源hash見SOURCE_MANIFEST；
-缺少的原始ZIP/gate未被冒名重建。驗收契約是acceptance/v1.json。
+[README](../README.md)。第一版規格已從儲存庫移除（見 [替代驗收 v1](ACCEPTANCE_V1.md)）。驗收契約是acceptance/v1.json。
 
 ## 共識與資料路徑
 

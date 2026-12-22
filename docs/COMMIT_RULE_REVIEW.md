@@ -1,27 +1,23 @@
-# Commit rule 與 Figure 8
+# Commit 規則與 Figure 8
 
-> **V1 時期撰寫（當時固定三個節點）。** Figure 8 與「只直接提交本任期 entry」的推導仍然適用，函式仍是 `Core::advance_commit`；但「三個固定節點」「至少兩個節點的 durable match」在 S4 之後改成「目前設定的多數」（[成員變更規格](MEMBERSHIP.md)）。
+來源：Raft 論文擴充版的 Figure 2、Figure 3、§5.4.2 與 Figure 8；成員設定的多數見 [成員變更規格](MEMBERSHIP.md)。
 
-來源：Raft extended paper Figure 2、Figure 3、§5.4.2、Figure 8；本專案原始
-ALL_IN_ONE_SPEC.md 的 P02。正式設定始終三個固定節點；論文 Figure 8 的五節點
-只用作反例推理，沒有變更正式拓樸。
+`Core::advance_commit` 從本機已落盤的最後一筆往回找 N，要同時符合兩件事才 commit：
 
-`Core::advance_commit` 從本地 durable_index 向下找 N，要求
-`log[N].term == currentTerm` 且至少兩個不同節點的 durable match >= N。
-本地 match 只在 `persisted(barrier_id)` 成功後增加。收到 follower success 時，
-Core 核對 RPC ID、term、leadership epoch 與該次 prev+count；遠端任意 last index
-不能取代本次確認 prefix。已 retired request 的 success/failure 不改狀態。
+- `log[N].term` 等於目前的任期。
+- 目前的成員設定裡，已落盤 N 的投票者達到多數。leader 自己是投票者時才算一票。
 
-Figure 8 的重點：舊 term entry 即使暫時位於多數節點，後續更高 term、較新 log
-的候選人仍可能獲票並覆蓋它。不能把這個副本數當成直接提交條件。當前 term
-entry 經 quorum 提交後，Log Matching 與 election freshness 使前面的合法 prefix
-一併間接提交。這是協定條件，不是可移除的保守效能選項。
+leader 自己的進度，只在 `persisted(barrier_id)` 成功後增加。收到 follower 的成功回覆時，Core 核對 RPC 編號、
+任期、這一任 leader 的編號與那次送出的範圍（prev 加筆數）；對方回報的最後 index 不能取代這次確認的範圍。
+已經作廢的 RPC，成功或失敗的回覆都不改變狀態。
 
-`previous_term_entry_requires_current_term_commit` 的獨立 fixture 先建立舊 entry
-在兩個 durable matches、當前 term NoOp 只在本地的狀態：commit 必須維持零。
-再讓當前 term entry 也取得 quorum，才依序 Apply 舊 prefix 與 NoOp。
-另有 RAM-only self match 的反例。這些有限測試與推理不是實作形式化證明。
+Figure 8 的重點：舊任期的 entry 就算暫時存在多數節點，之後任期更高、log 較新的候選人仍可能當選並覆蓋它，
+所以不能直接用副本數決定 commit。目前任期的 entry 達到多數並 commit 之後，Log Matching 與選舉限制
+會讓它前面的 entry 一起間接 commit。這是協定的條件，不是可以拿掉的保守選項。
 
-Follower 的 commit 上限是本次 AE 確認的 prev+count；空 heartbeat 不確認自己
-多出的 suffix。commit 不倒退，last_applied 依序增加且不超過 commit。所有 log
-變更與回覆之間都受 leading Persist barrier 約束。
+測試 `previous_term_entry_requires_current_term_commit` 先建立這個狀態：舊任期的 entry 已在多數節點落盤，
+目前任期的 NoOp 只在本機。這時 commit 必須維持不動；等目前任期的 entry 也達到多數，才依序套用舊的 entry 與 NoOp。
+另外有一個反例測試：leader 還沒落盤的進度不能算票。這些是有限的測試與推理，不是形式化證明。
+
+Follower 的 commit 上限是這次 AppendEntries 確認的範圍；空的 heartbeat 不會確認自己多出來的尾巴。
+commit 不倒退，套用的進度依序增加、不超過 commit。所有 log 變更都先落盤，才送出依賴它的回覆。

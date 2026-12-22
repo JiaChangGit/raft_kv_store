@@ -165,7 +165,7 @@ cargo run -p raft-node -- --id 3 --config config/cluster.toml --data-dir data/no
 ## 文件
 
 第一次讀，照這個順序：[從零開始](docs/SETUP.md)、[架構說明](docs/ARCHITECTURE.md)、[帶讀：跟著一筆 PUT 走完整個系統](docs/LEARNING_GUIDE.md)、[bug 教學](docs/lessons/README.md)。
-讀完用 [自問自答](docs/FAQ.md) 檢查自己懂了沒有。[docs/README.md](docs/README.md) 把每份文件分成現行說明、規格、紀錄、歷史與原始材料五類。
+讀完用 [自問自答](docs/FAQ.md) 檢查自己懂了沒有。[docs/README.md](docs/README.md) 把每份文件分成現行說明、規格、紀錄與歷史四類。
 紀錄類文件保留撰寫當時作者機器上的路徑。
 
 ## 關於 AI 工具

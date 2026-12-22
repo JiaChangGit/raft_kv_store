@@ -21,7 +21,7 @@
 
 ## 2. 來源
 
-摘錄見 `docs/reference/raft-notes.md`「唯讀請求」一節，引用前回原文核對。
+摘錄見 `docs/RAFT_NOTES.md`「唯讀請求」一節，引用前回原文核對。
 
 - 論文 §8：不經 log 的讀取有讀到舊資料的風險，因為回覆的 leader 可能已被不知情地取代。兩項防護：leader 必須先 commit 一筆自己任期的 entry
   （"each leader commit a blank no-op entry into the log at the start of its term"）；回覆前與多數交換 heartbeat，確認自己沒有被取代。

@@ -1,12 +1,11 @@
 # 文件地圖
 
-文件分成五類：
+文件分成四類：
 
 - **現行說明**：照現在的程式寫。
 - **規格與補記**：每個階段的規格，以及實作後的結果。
 - **紀錄**：當時發生的事，保留原文、不隨程式更新；裡面的路徑是作者機器上的路徑。
 - **歷史**：已被取代的版本，開頭都標示了現在以哪份為準。
-- **原始材料**：專案開始時拿到的規格，不修改。
 
 第一次讀，照這個順序：[從零開始](SETUP.md)、[架構說明](ARCHITECTURE.md)、[帶讀](LEARNING_GUIDE.md)、[bug 教學](lessons/README.md)。看不懂的名詞查 [名詞表](GLOSSARY.md)。
 
@@ -25,10 +24,10 @@
 | [ENGINEERING_RULES.md](ENGINEERING_RULES.md) | 所有階段都要遵守的工程規則，以及隨階段改變的那幾條 |
 | [API_CONTRACT.md](API_CONTRACT.md) | core 與 executor（也就是架構說明裡的 actor）之間的契約 |
 | [CLIENT_CONTRACT.md](CLIENT_CONTRACT.md) | client 的 ID、sequence、重試與去重 |
-| [COMMIT_RULE_REVIEW.md](COMMIT_RULE_REVIEW.md) | commit 規則與 Figure 8 的推導（V1 時期撰寫，開頭註明哪裡改了） |
-| [FAULT_SCHEDULE_FORMAT.md](FAULT_SCHEDULE_FORMAT.md) | 故障排程的格式與重現（V1 時期撰寫，仍適用） |
+| [COMMIT_RULE_REVIEW.md](COMMIT_RULE_REVIEW.md) | commit 規則與 Figure 8 的推導 |
+| [FAULT_SCHEDULE_FORMAT.md](FAULT_SCHEDULE_FORMAT.md) | 故障排程的格式與重現 |
 | [ACCEPTANCE_FINAL.md](ACCEPTANCE_FINAL.md) | 目前有效的驗收契約怎麼讀、怎麼跑 |
-| [reference/raft-notes.md](reference/raft-notes.md) | Raft 論文與博士論文的章節筆記與出處 |
+| [RAFT_NOTES.md](RAFT_NOTES.md) | Raft 論文與博士論文的章節筆記與出處 |
 
 ## 規格與補記
 
@@ -65,8 +64,3 @@ S10（最後一次複查）沒有新功能，找到與修正的事寫在 [開發
 | [ACCEPTANCE_V1.md](ACCEPTANCE_V1.md) | 替代驗收 v1 → [ACCEPTANCE_FINAL.md](ACCEPTANCE_FINAL.md) |
 | [STORAGE_FORMAT_V1.md](STORAGE_FORMAT_V1.md) | WAL 格式 1 → [STORAGE_FORMAT_V2.md](STORAGE_FORMAT_V2.md) |
 | `../diagrams/` | V1 時期的兩張圖 → [ARCHITECTURE.md](ARCHITECTURE.md) 的四張圖 |
-
-## 原始材料
-
-[reference/](reference/README.md) 除了 `raft-notes.md` 之外，是專案開始時拿到的規格套件（2026-11-10），保留原樣。根目錄的 `START_HERE_zh-TW.md`、`ALL_IN_ONE_SPEC.md`、`01_FEASIBILITY_REVIEW.md` 是三份原始規格，同樣不修改。
-這份套件原本是設計給程式生成工具逐階段執行的，所以裡面提到的執行器與 `scripts/run_phase.sh` 的用法，和這個儲存庫實際的驗收方式不同（見 [ACCEPTANCE_V1.md](ACCEPTANCE_V1.md)）。

@@ -1,7 +1,6 @@
-# Core / executor 契約 v1
+# Core 與 executor 的契約
 
-來源：原始 ALL_IN_ONE_SPEC.md 的 Architecture RFC、Protocol、P00～P02。
-P00 的 Core 暫不實作共識轉移；以下固定後續實作介面，不代表已實測。
+`raft-core` 只做決定，執行它的 actor 負責磁碟與網路。這份契約寫明兩邊各要保證什麼。
 
 ## 節點與設定
 
@@ -13,15 +12,17 @@ Core 不呼叫 socket、檔案系統或主機時鐘。
 
 ## 事件與有序效果
 
-`Core::new(id: NodeId, state: DurableState) -> Result<Core, String>` 從持久狀態恢復，
-總是 Follower、commit_index=last_applied=0。`Core::step(Event) -> Vec<Effect>`
-接受 election/heartbeat generation、Envelope 或 ClientRequest；S2 起另有 Compact，S3 起有 Read／CancelRead，
-S4 起有 ChangeMembership／CancelMembership 與 LeaderContactExpired（最小選舉逾時到期）。效果包含
+`Core::restore(id, storage_id, state, snapshot)` 從已落盤的狀態與快照恢復；沒有快照時用 `Core::new(id, storage_id, state)`。
+恢復後一律是 Follower，commit_index 與 last_applied 從快照的位置起算，沒有快照就是 0。
+
+`Core::step(Event) -> Vec<Effect>` 接受的事件有：選舉與 heartbeat 的計時到期（各帶 generation）、收到的 Envelope、
+一筆或一批 ClientRequest（`Propose`、`ProposeBatch`）、RpcTimeout、Compact、Read／CancelRead、
+ChangeMembership／CancelMembership 與 LeaderContactExpired（最小選舉逾時到期）。效果包含
 Persist、PersistSnapshot、Send、Apply、ResetElection、ResetHeartbeat、Reject、ReadReady／ReadFailed、
 MembershipDone／MembershipFailed。
 
-`Effect::Persist { barrier_id: u64, state: DurableState }` 表達必須同步保存的狀態；
-storage 將它編為 append-only transaction，不代表每次重寫 WAL。同次清單中，barrier 排在所有依賴它的效果
+`Effect::Persist { barrier_id: u64, delta: Delta }` 帶著這一步對持久狀態的改變；storage 把它附加成一筆 record，
+不重寫整個 WAL。`PersistSnapshot` 保存快照並換掉 WAL，同樣是 barrier。同次清單中，barrier 排在所有依賴它的效果
 （訊息、回覆）之前；只有同一步產生的 `Apply` 排在 barrier 前面，因為它們只涉及這個 barrier 之前就已 commit 的 entry
 （S4 起，[教學 09](lessons/09-apply-overtaken-by-its-barrier/README.md)）。單一 executor 先 write + sync_all 成功，再呼叫
 `Core::persisted(barrier_id) -> Vec<Effect>`，並在執行原清單後續效果之前先執行 completion 的效果（兩個 host 都如此）；
@@ -33,7 +34,8 @@ self-match。Core 在 pending barrier 期間不接受下一個 consensus event�
 整份剩餘清單並 fail closed；不得回 ACK、成功 client reply 或繼續事件處理。
 
 `Effect::Apply(LogEntry)` 僅代表有序 committed entry；client 成功由 runtime 在
-本地 KV apply 完成後回覆。新 GET 與 duplicate retry 都經安全的共識路徑。
+本地 KV apply 完成後回覆。重送的寫入走同一條共識路徑；GET 不寫進 log，等 `ReadReady` 才從狀態機回覆
+（[ReadIndex 規格](READ_INDEX.md)）。
 
 ## 計時、網路與模擬
 

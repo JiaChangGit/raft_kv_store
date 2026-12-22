@@ -20,7 +20,7 @@
 
 ## 2. 來源
 
-本節以實際讀過的原文為準，摘錄見 `docs/reference/raft-notes.md`。
+本節以實際讀過的原文為準，摘錄見 `docs/RAFT_NOTES.md`。
 
 - 論文 §7 與 Figure 12、13：快照內容（last included index／term、該位置的成員設定）、InstallSnapshot RPC 的欄位與接收步驟、
   follower 收到快照時保留或丟棄既有 log 的規則。
