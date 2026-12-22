@@ -171,7 +171,7 @@ Records keep the paths of the author's machine as they were written.
 
 ## About AI tools
 
-Most of the code, tests and documents were written by AI coding assistants under the author's direction. The author set the scope, approved the specification of every stage, spot-checked results and did every outward action (push, release) themselves.
+Most of the code, tests and documents were written by AI coding assistants under the author's direction. The author set the scope, approved the specification of every stage, spot-checked results and approved every outward action (push, release).
 Correctness does not rest on the writer's word: every feature has to pass the tests and acceptance listed above, and each of the three independent reviews was done by a reviewer who had not worked on the part under review, except for S1 (see below).
 
 ## Licence
